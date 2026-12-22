@@ -12,13 +12,17 @@ const {
   allIds,
   buildForest,
   cleanTitle,
+  cursorIndex,
+  displayNameOf,
   filterForest,
   jumpOf,
+  keepSelection,
   leadOf,
   machineOf,
   normStatus,
   qualify,
   rollup,
+  stepSelection,
   visibleRows,
 } = T as any;
 
@@ -335,7 +339,7 @@ describe("agent-tree pure forest and helpers", () => {
     expect([...allIds(forest)].sort()).toEqual(["c1", "c2", "r"]);
   });
 
-  test("12. jumpOf maps paned agent to pane.focus, unpaned agent to agent.focus, shell to terminal.peek, crew to null", () => {
+  test("12. jumpOf maps paned agent to pane.focus, unpaned agent and shell to terminal.peek, crew to null", () => {
     const terms = [
       term({ address: "t1", status: null, program: shellProg }),
       term({ address: "t2", parent: "t1", status: "working" }),
@@ -346,7 +350,8 @@ describe("agent-tree pure forest and helpers", () => {
     const forest = buildForest(terms, agents);
 
     expect(jumpOf(forest.byId.get("t2"))).toEqual({ command: "pane.focus", args: { pane: "pane-2" } });
-    expect(jumpOf(forest.byId.get("t3"))).toEqual({ command: "agent.focus", args: { terminal: "t3" } });
+    // Seen on Herdr 0.1.21: `agent.focus` on a terminal with no pane changes nothing on screen.
+    expect(jumpOf(forest.byId.get("t3"))).toEqual({ command: "terminal.peek", args: { terminal: "t3" } });
     expect(jumpOf(forest.byId.get("t1"))).toEqual({ command: "terminal.peek", args: { terminal: "t1" } });
     expect(jumpOf(forest.byId.get("crew:/orphan-crew"))).toBeNull();
   });
@@ -398,6 +403,108 @@ describe("agent-tree label links", () => {
     ];
     const forest = buildForest(terms, []);
     expect(forest.byId.get("t2")).toMatchObject({ parentId: "t1", edge: "parent" });
+  });
+});
+
+describe("agent-tree rows", () => {
+  const rows = ["t1", "t2", "t3"].map((id) => ({ node: { id } }));
+
+  test("17. with no row selected, down and up both start at the first row", () => {
+    expect(stepSelection(rows, null, 1)).toBe("t1");
+    expect(stepSelection(rows, null, -1)).toBe("t1");
+    // A selected row that is no longer shown (its agent ended, or a filter hid it) counts as none.
+    expect(stepSelection(rows, "t9", 1)).toBe("t1");
+    expect(stepSelection([], "t1", 1)).toBeNull();
+  });
+
+  test("18. down and up move one row from the selected one and stop at the ends", () => {
+    expect(stepSelection(rows, "t1", 1)).toBe("t2");
+    expect(stepSelection(rows, "t2", -1)).toBe("t1");
+    expect(stepSelection(rows, "t3", 1)).toBe("t3");
+    expect(stepSelection(rows, "t1", -1)).toBe("t1");
+  });
+
+  test("19. a terminal with no name is called by its program before its role", () => {
+    expect(displayNameOf({ id: "t6", name: null, role: "lead", program: agentProg })).toBe("Claude Code");
+    expect(displayNameOf({ id: "t6", name: "coordinator", role: "lead", program: agentProg })).toBe("coordinator");
+    expect(displayNameOf({ id: "t6", name: null, role: "lead", program: null })).toBe("lead");
+    expect(displayNameOf({ id: "t6", name: null, role: null, program: null })).toBe("t6");
+    expect(displayNameOf({ id: "crew:/migration", kind: "crew", name: "migration" })).toBe("crew migration");
+  });
+});
+
+describe("agent-tree, what the second read found", () => {
+  const rows = ["t1", "t2", "t3"].map((id) => ({ node: { id } }));
+
+  test("20. one row is lit: the selected one while shown, else the focused terminal's, else none", () => {
+    expect(cursorIndex(rows, "t3", "t2")).toBe(2);
+    expect(cursorIndex(rows, null, "t2")).toBe(1);
+    // A selected row that is no longer shown gives way to the focused terminal's row.
+    expect(cursorIndex(rows, "t9", "t2")).toBe(1);
+    expect(cursorIndex(rows, null, null)).toBe(-1);
+    expect(cursorIndex(rows, null, "t9")).toBe(-1);
+    expect(cursorIndex([{ node: { id: "t1" } }, { node: { id: "t2", focused: true } }], null, null)).toBe(1);
+    // Herdr's own word on the focused terminal beats a flag on another agent's record.
+    const flagged = [{ node: { id: "t1", focused: true } }, { node: { id: "t2" } }];
+    expect(cursorIndex(flagged, null, "t2")).toBe(1);
+    expect(cursorIndex(flagged, null, "t9")).toBe(-1);
+  });
+
+  test("21. down and up move from the lit row when it is the focused terminal's", () => {
+    expect(stepSelection(rows, null, 1, "t2")).toBe("t3");
+    expect(stepSelection(rows, null, -1, "t2")).toBe("t1");
+    expect(stepSelection(rows, "t1", 1, "t3")).toBe("t2");
+  });
+
+  test("22. a selection lasts until Herdr's focus moves or its row is no longer shown", () => {
+    expect(keepSelection(rows, "t3", "t1", "t1")).toBe("t3");
+    expect(keepSelection(rows, "t3", "t1", "t2")).toBeNull();
+    // A row that is folded away, filtered out or ended takes its selection with it for good.
+    expect(keepSelection(rows, "t9", "t1", "t1")).toBeNull();
+    expect(keepSelection(rows, null, "t1", "t1")).toBeNull();
+  });
+
+  test("23. a guide that passes a row is drawn in the style of the link it runs on to", () => {
+    const lead = term({ address: "t1", labels: { "crew.run": "r", "crew.role": "lead" } });
+    const member = term({ address: "t2", name: "a", labels: { "crew.run": "r", "crew.lead": "t1" } });
+    const helper = term({ address: "t3", name: "x", parent: "t2" });
+    const kindsOf = (terms: unknown[], id: string) => {
+      const row = visibleRows(buildForest(terms, [])).find((r: any) => r.node.id === id);
+      return { guides: row.guides, kinds: row.kinds };
+    };
+
+    // Two label-linked members: the column beside the first one's helper stays dotted.
+    const second = term({ address: "t4", name: "b", labels: { "crew.run": "r", "crew.lead": "t1" } });
+    expect(kindsOf([lead, member, helper, second], "t2")).toEqual({ guides: ["├"], kinds: ["crew"] });
+    expect(kindsOf([lead, member, helper, second], "t3")).toEqual({ guides: ["│", "└"], kinds: ["crew", "parent"] });
+    expect(kindsOf([lead, member, helper, second], "t4")).toEqual({ guides: ["└"], kinds: ["crew"] });
+
+    // The next sibling was started by the lead: the column that runs on to it is solid.
+    const started = term({ address: "t4", name: "b", parent: "t1" });
+    expect(kindsOf([lead, member, helper, started], "t3")).toEqual({ guides: ["│", "└"], kinds: ["parent", "parent"] });
+
+    // The last member's helper has no column to pass.
+    expect(kindsOf([lead, member, helper], "t3")).toEqual({ guides: ["", "└"], kinds: [null, "parent"] });
+  });
+
+  test("24. search finds a row by the name it shows", () => {
+    const unnamed = term({ address: "t1", name: null, program: agentProg, status: "working" });
+    const forest = buildForest([unnamed], []);
+    expect(filterForest(forest, { query: "claude" }).roots.map((r: any) => r.id)).toEqual(["t1"]);
+    expect(filterForest(forest, { query: "codex" }).roots).toEqual([]);
+  });
+
+  test("25. a crew.lead label that would close a loop gives way to the run's lead", () => {
+    const a = term({ address: "t1", name: "a", labels: { "crew.run": "r", "crew.lead": "t2" } });
+    const b = term({ address: "t2", name: "b", parent: "t1" });
+    const lead = term({ address: "t3", name: "c", labels: { "crew.run": "r", "crew.role": "lead" } });
+    for (const ordered of [[a, b, lead], [lead, b, a]]) {
+      const f = buildForest(ordered, []);
+      expect(f.roots.map((r: any) => r.id)).toEqual(["t3"]);
+      expect(f.byId.get("t1").parentId).toBe("t3");
+      expect(f.byId.get("t1").edge).toBe("crew");
+      expect(f.byId.get("t2").parentId).toBe("t1");
+    }
   });
 });
 

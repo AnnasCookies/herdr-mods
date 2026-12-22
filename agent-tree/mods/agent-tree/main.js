@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+// Agent tree, from github.com/AnnasCookies/herdr-mods, under the MIT licence. The piece marked
+// below as Herdr's is under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+//
 // Agent tree: live hierarchy of every agent and crew across all connected machines, showing
 // recorded parentage, crew fallbacks (when a lead ended or a session was relabelled), and
 // one-click focus or jump-to-lead. Zero `hc` subprocess calls: all data comes from live `herdr`
@@ -8,13 +12,16 @@ import {
   agents, checking, closeOverlay, focused, layout, machines, openOverlay, panes, props, run, spaces, terminals, theme, window,
 } from "herdr";
 import {
-  LOCAL_MACHINE, allIds, blockShown, buildForest, cleanTitle, filterForest, fmtAge, hasBlock, jumpOf, leadOf, rollup, visibleRows,
+  LOCAL_MACHINE, allIds, blockShown, buildForest, cleanTitle, cursorIndex, displayNameOf, filterForest, fmtAge, hasBlock, jumpOf, leadOf,
+  keepSelection, rollup, stepSelection, visibleRows,
 } from "./tree.js";
 
 const NAME = "agent-tree";
 const ASSETS = `mods/${NAME}`;
 const MAX_ROWS = 500;
 const WIDE_PX = 380;
+const ROW_PX = 28;
+const ROW_TWO_LINE_PX = 38;
 const AGE_TICK_MS = 30000;
 const PRUNE_MS = 30 * 86400000;
 const MODES = [
@@ -115,30 +122,34 @@ function mark(t, status, compact = false) {
   return status === "done" ? slot.child(dot.bg(t.done)) : slot;
 }
 
-/** Renders one indent-guide cell: solid line for parent edges, dotted/dim line for crew edges. */
-function guideCell(glyph, isCrew, t) {
+/**
+ * One indent-guide cell: a solid line for a recorded parent, dots for a link worked out from
+ * labels. It is drawn to the row's own height, so a guide joins the rows above and below it
+ * whether the row has one line or two.
+ */
+function guideCell(glyph, isCrew, rowH, t) {
   const slot = div().w(12).h_full().flex_none().relative();
   if (!glyph) return slot;
+  const mid = rowH / 2;
+  const through = glyph === "│" || glyph === "├"; // the guide carries on to the next row
+  const branch = glyph === "└" || glyph === "├"; // this row hangs off the guide
   if (!isCrew) {
-    return slot.child(
-      div().self_start().w(10).h(glyph === "│" ? 28 : 16).ml(3)
-        .border_l(1.5).border_color(t.input)
-        .when(glyph === "└" || glyph === "├", (el) => el.border_b(1.5).rounded_bl(5))
-        .when(glyph === "├", (el) => el.child(div().w(1.5).h(12).mt(14).ml(-1.5).bg(t.input))),
-    );
+    // No two pieces overlap: the theme's line colour can be translucent, and a doubled stretch
+    // would show. So a row that the guide passes draws its branch square and carries on below
+    // it, and only the last row of a run turns the corner.
+    const bar = (top, height) => div().absolute().left(3).top(top).w(1.5).h(height).bg(t.input);
+    const elbow = div().absolute().left(3).top(0).w(9).h(mid + 1).border_l(1.5).border_b(1.5).border_color(t.input);
+    // One pixel past the row, across the gap the list leaves between rows.
+    if (glyph === "│") return slot.child(bar(0, rowH + 1));
+    if (glyph === "├") return slot.child(elbow).child(bar(mid + 1, rowH - mid));
+    return slot.child(elbow.rounded_bl(5));
   }
-  // Dotted vertical guide + dim connector for crew-label fallback edges.
-  const dot = () => div().size(2).rounded_full().bg(t.dim);
-  return slot.child(
-    h_flex().h_full().items_center().pl(3)
-      .child(
-        v_flex().h_full().justify_center().gap(3)
-          .child(dot())
-          .child(dot())
-          .when(glyph === "│" || glyph === "├", (el) => el.child(dot()).child(dot())),
-      )
-      .when(glyph === "└" || glyph === "├", (el) => el.child(h_flex().gap(2).ml(2).child(dot()).child(dot()))),
-  );
+  // Dots every 5px, placed so that one sits on the row's middle, where the branch leaves.
+  const dot = (x, y) => div().absolute().left(x).top(y).size(2).rounded_full().bg(t.dim);
+  const dots = [];
+  for (let y = (mid - 1) % 5; y < (through ? rowH + 1 : mid); y += 5) dots.push(dot(3, y));
+  if (branch) dots.push(dot(8, mid - 1), dot(13, mid - 1));
+  return slot.children(dots);
 }
 
 /** Copies only plain fields from live Herdr snapshots so `tree.js` stays pure. */
@@ -181,6 +192,7 @@ export default class AgentTree extends View {
     this.width = 420;
     this.hovered = null;
     this.selectedId = null;
+    this.lastFocus = null;
     this.machineMenuOpen = false;
     this.searchFocused = false;
     this.lastPrunedAt = 0;
@@ -295,30 +307,28 @@ export default class AgentTree extends View {
       .child(label);
   }
 
-  renderRow(entry, t, byId, collapsed, now, wide, focusedTerm, searching) {
-    const { node, guides } = entry;
+  renderRow(entry, t, byId, collapsed, now, wide, litId, searching) {
+    const { node, guides, kinds } = entry;
     const isFolded = collapsed.has(node.id);
     const hasKids = node.children.length > 0;
     const lead = leadOf(node, byId);
     const isRootLead = lead === null && node.kind !== "crew" && hasKids;
-    const isSelected = this.selectedId === node.id || node.focused || (focusedTerm && node.id === focusedTerm);
+    // One row is lit, and it is the row the keys act on.
+    const isSelected = node.id === litId;
     const isHovered = this.hovered === node.id;
-    const displayName =
-      node.kind === "crew"
-        ? `crew ${node.name}`
-        : node.name || node.role || node.program?.name || node.id;
+    const displayName = displayNameOf(node);
     const cleaned = cleanTitle(node.title);
     const showTitle = Boolean(cleaned) && cleaned !== displayName && cleaned !== node.id;
     const place = [node.spaceName, node.tabName].filter(Boolean).join("/");
     const secondary = [showTitle ? cleaned : null, place || null].filter(Boolean).join(" · ");
     const twoLine = wide && Boolean(secondary);
+    const rowH = twoLine ? ROW_TWO_LINE_PX : ROW_PX;
     const showLeadBtn = Boolean(lead) && (isHovered || node.status === "blocked");
     const rolledStatus = isFolded && hasKids ? rollup(node) : node.status;
     const pic = appIcon(node, 14, t);
     const ageText = fmtAge(node.since, now);
-    const isCrewEdge = node.edge === "crew";
 
-    return h_flex().id(`at-row-${node.id}`).flex_none().h(twoLine ? 38 : 28).px(6).gap(4).items_center().rounded(6)
+    return h_flex().id(`at-row-${node.id}`).flex_none().h(rowH).px(6).gap(4).items_center().rounded(6)
       .cursor_pointer()
       .when(isSelected, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
@@ -335,7 +345,7 @@ export default class AgentTree extends View {
         this.runJump(node, cx, searching);
         cx.notify();
       })
-      .children(guides.map((g, idx) => guideCell(g, isCrewEdge && idx === guides.length - 1, t)))
+      .children(guides.map((g, idx) => guideCell(g, kinds[idx] === "crew", rowH, t)))
       .child(
         div().id(`at-chev-${node.id}`).w(14).h(20).flex().items_center().justify_center().flex_none()
           .when(hasKids && !searching, (el) => el.rounded(4).hover((s) => s.bg(t.hover))
@@ -386,7 +396,7 @@ export default class AgentTree extends View {
         h_flex().id(`at-lead-${node.id}`).h(20).px(5).gap(3).flex_none().items_center().rounded(5)
           .bg(t.chrome).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.selected).text_color(t.foreground))
-          .tooltip(`Jump to lead (${lead.name || lead.id})`)
+          .tooltip(`Jump to lead (${displayNameOf(lead)})`)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); this.runJump(lead, cx); })
           .child(svg(`${ASSETS}/lead.svg`).size(11))
@@ -401,7 +411,7 @@ export default class AgentTree extends View {
       .child(mark(t, rolledStatus, !wide));
   }
 
-  handleKey(event, rows, byId, collapsed, searching, cx) {
+  handleKey(event, rows, byId, collapsed, searching, focusedTerm, cx) {
     if (this.searchFocused) {
       if (event.key === "escape") {
         this.search.blur();
@@ -418,18 +428,29 @@ export default class AgentTree extends View {
       return;
     }
     if (!rows.length) return;
-    const idx = Math.max(0, rows.findIndex((r) => r.node.id === this.selectedId));
-    const current = rows[idx]?.node ?? rows[0].node;
 
     if (event.key === "down" || event.key === "j") {
-      const next = rows[Math.min(rows.length - 1, idx + 1)];
-      if (next) { this.selectedId = next.node.id; cx.stop_propagation(); cx.notify(); }
-    } else if (event.key === "up" || event.key === "k") {
-      const prev = rows[Math.max(0, idx - 1)];
-      if (prev) { this.selectedId = prev.node.id; cx.stop_propagation(); cx.notify(); }
-    } else if (event.key === "enter") {
+      this.selectedId = stepSelection(rows, this.selectedId, 1, focusedTerm);
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
+    if (event.key === "up" || event.key === "k") {
+      this.selectedId = stepSelection(rows, this.selectedId, -1, focusedTerm);
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
+
+    // The other keys act on the lit row. With none lit there is nothing for them to act on.
+    const at = cursorIndex(rows, this.selectedId, focusedTerm);
+    if (at < 0) return;
+    const current = rows[at].node;
+    if (event.key === "enter") {
+      this.selectedId = current.id;
       this.runJump(current, cx, searching);
       cx.stop_propagation();
+      cx.notify();
     } else if (event.key === "l") {
       const lead = leadOf(current, byId);
       if (lead) { this.runJump(lead, cx, searching); cx.stop_propagation(); }
@@ -464,7 +485,15 @@ export default class AgentTree extends View {
     const rows = overflow > 0 ? allRows.slice(0, MAX_ROWS) : allRows;
 
     const wide = this.width >= WIDE_PX;
-    const focusedTerm = focused()?.terminal ?? null;
+    // When this panel itself holds Herdr's focus, as a copy docked in a pane does, Herdr names
+    // no terminal. That is not a move to another terminal: the last one named still counts.
+    const focusedTerm = focused()?.terminal ?? this.lastFocus;
+    // A selection lasts until Herdr's focus moves to another terminal or its row is no longer
+    // shown; then the lit row follows the focused terminal again.
+    this.selectedId = keepSelection(rows, this.selectedId, this.lastFocus, focusedTerm);
+    this.lastFocus = focusedTerm;
+    const lit = cursorIndex(rows, this.selectedId, focusedTerm);
+    const litId = lit >= 0 ? rows[lit].node.id : null;
     const isOverlay = Boolean(props()?.overlay);
     const expandableIds = allIds(filtered);
 
@@ -484,7 +513,7 @@ export default class AgentTree extends View {
             .child(m ?? "this computer"),
         );
       }
-      renderedItems.push(this.renderRow(entry, t, filtered.byId, collapsed, now, wide, focusedTerm, searching));
+      renderedItems.push(this.renderRow(entry, t, filtered.byId, collapsed, now, wide, litId, searching));
     }
 
     const machineLabel =
@@ -496,7 +525,7 @@ export default class AgentTree extends View {
 
     return v_flex().id("agent-tree").size_full().min_h(0).overflow_hidden().bg(t.surface).text_color(t.foreground)
       .track_focus(this.focus)
-      .on_key_down((event, cx) => this.handleKey(event, rows, filtered.byId, collapsed, searching, cx))
+      .on_key_down((event, cx) => this.handleKey(event, rows, filtered.byId, collapsed, searching, focusedTerm, cx))
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.width) >= 1) { this.width = size.width; cx.notify(); }
       })

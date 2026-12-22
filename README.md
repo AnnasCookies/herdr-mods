@@ -15,11 +15,13 @@ Ask your agent in Herdr to add the mod's folder, for example
 files first and tells you what the mod runs.
 
 By hand: copy `agent-tree/mods/agent-tree/` into the `mods/` folder of your Herdr home, which is
-`~/.config/herdr-app` unless `HERDR_APP_HOME` names another, then run
+`~/.config/herdr-app` unless `HERDR_APP_HOME` names another, then check the folder you copied:
 
 ```sh
 herdr-app check ~/.config/herdr-app/mods/agent-tree
 ```
+
+With `HERDR_APP_HOME` set, check `"$HERDR_APP_HOME/mods/agent-tree"` instead.
 
 To remove a mod, delete its folder.
 
@@ -34,7 +36,7 @@ runs, reads and writes.
 
 | Mod | Runs programs | Network | Files | Keeps |
 | --- | --- | --- | --- | --- |
-| Agent tree | No | No | None of yours; the app draws its icons | Folded rows (by terminal address or run name), the mode and the machine filter, in the mod's local storage |
+| Agent tree | No | No | None of yours; the app draws its icons | Folded rows (by terminal address, or by machine and run name for a group row), the mode and the machine filter, in the mod's local storage |
 
 ## Tests
 
@@ -47,10 +49,12 @@ cd agent-tree && bun test
 ## Versions
 
 Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux: each mod loads under
-`herdr-app check` and its logic passes its tests. Not checked on macOS or Windows.
+`herdr-app check`, its logic passes its tests, and its recipe says what was tried in a running
+window. Not checked on macOS or Windows.
 
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Three short pieces are taken or adapted from Herdr's own mods,
 which are under the Apache License 2.0. They are marked where they stand and listed in
-[THIRD_PARTY.md](THIRD_PARTY.md).
+[THIRD_PARTY.md](THIRD_PARTY.md). Each mod's own folder carries both licence texts, and its two
+source files name both licences at the top, so a copy of the folder alone is complete.

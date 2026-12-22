@@ -541,12 +541,16 @@ export function allIds(forest, out = new Set()) {
   return out;
 }
 
-/** Command to run when activating a node, or null for synthetic crew groups (expand/collapse only). */
+/**
+ * Command to run when activating a node, or null for synthetic crew groups (expand/collapse only).
+ * A terminal with a pane is focused there. One without a pane, which is what a helper started
+ * with `hc run` is, is shown in a peek: seen on Herdr 0.1.21, `agent.focus` on such a terminal
+ * answers ok and changes nothing on screen.
+ */
 export function jumpOf(node) {
   if (!node || node.kind === "crew") return null;
-  if (node.kind === "terminal") return { command: "terminal.peek", args: { terminal: node.id } };
   if (node.pane) return { command: "pane.focus", args: { pane: node.pane } };
-  return { command: "agent.focus", args: { terminal: node.id } };
+  return { command: "terminal.peek", args: { terminal: node.id } };
 }
 
 /**

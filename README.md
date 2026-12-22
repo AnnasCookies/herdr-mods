@@ -47,7 +47,8 @@ cd agent-tree && bun test
 ## Versions
 
 Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux: each mod loads under
-`herdr-app check` and its logic passes its tests. Not checked on macOS or Windows.
+`herdr-app check`, its logic passes its tests, and its recipe says what was tried in a running
+window. Not checked on macOS or Windows.
 
 ## Licence
 

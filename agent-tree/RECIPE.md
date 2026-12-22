@@ -100,8 +100,9 @@ its open spaces are on, then any other machine by name. Within a machine the mos
 comes first, then the row whose own status changed most recently (for a group row, the most
 recent of its members), then by address. Children: the same without the machine.
 
-**Clicks.** A row selects it and goes there: to its pane when it has one, to the agent
-otherwise; a plain terminal is shown in a peek; a group row folds. The chevron folds and
+**Clicks.** A row selects it and goes there. A terminal with a pane is focused in its pane,
+and Herdr switches to its space and tab. A terminal with no pane, which is what a helper
+started with `hc run` is, is shown in Herdr's peek. A group row folds. The chevron folds and
 unfolds. The "lead" button goes to the nearest row above labelled lead, else to the topmost
 agent above, else to the topmost plain terminal above.
 
@@ -110,11 +111,13 @@ the terminal Herdr has focused, until `down`, `up`, `enter` or a click on a row 
 selection lasts until Herdr's focus moves, and then the lit row follows the focused terminal
 again. When the focused terminal has no row and nothing is selected, no row is lit.
 
-**Keys.** They work once the panel has the keyboard, which a click on a row gives it. `down`
-or `j` and `up` or `k` move the lit row, and start at the first row when none is lit. `enter`
-goes to the lit row, or folds it when it is a group row; `l` goes to its lead; `left` folds it
-and `right` unfolds it, except while searching. With no row lit these four do nothing. `/`
-moves to the search field and `escape` leaves it.
+**Keys.** They work while the panel has the keyboard. It gets it from a click on an empty part
+of the panel or on a group row, and from `escape` in the search field. A click on a
+terminal's row goes to that terminal, and the keyboard goes with it: the next key is typed
+there, not here. `down` or `j` and `up` or `k` move the lit row, and start at the first row
+when none is lit. `enter` goes to the lit row, or folds it when it is a group row; `l` goes to
+its lead; `left` folds it and `right` unfolds it, except while searching. With no row lit
+these four do nothing. `/` moves to the search field and `escape` leaves it.
 
 **Filters.** "Active" keeps working and blocked agents with the rows above them. "Crews" keeps
 trees that hold a link of either kind, a `crew.run` label or a "parent ended" badge, so an
@@ -142,7 +145,7 @@ every 30 seconds, and only while the window and this panel are on screen.
   - art: `panel.svg`, `lead.svg` and `crew.svg`, 16 by 16 line icons drawn in `currentColor`.
 - `herdr` functions: `terminals`, `agents`, `machines`, `spaces`, `panes`, `focused`, `layout`,
   `props`, `theme`, `window`, `checking`, `run`, `openOverlay`, `closeOverlay`.
-- Commands it runs: `pane.focus {pane}`, `agent.focus {terminal}`, `terminal.peek {terminal}`.
+- Commands it runs: `pane.focus {pane}` and `terminal.peek {terminal}`.
 - Shipped mod it uses: `workspace-chrome`, for `spinner.svg`, `chevron-right.svg` and
   `chevron-down.svg`.
 - Labels it reads: `crew.run`, `crew.role`, `crew.lead`, `herdr.space`, `herdr.tab`,
@@ -199,25 +202,35 @@ The example needs `hc` and the two agents it names. The mod needs neither.
 - Limits: 500 rows; folding is kept for 30 days.
 - Light one row only, and make it the row the keys act on. Lighting the focused terminal's row
   and the selected row alike leaves two lit rows and no way to tell which one `enter` takes.
-- Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux: it loads under `herdr-app
-  check` and the tree logic passes its tests. The picture above shows the panel in a running
-  window, in the dark theme, with made-up agents. It was taken one revision before this one,
-  and this revision has not been drawn in a window: the lit row, the style of a passing guide
-  and the keys are held by tests of the tree logic only. Clicks and keys were not tried in a
-  window. Not checked on macOS or Windows.
+- Do not send a terminal with no pane to `agent.focus`. On Herdr 0.1.21 it answers ok and
+  changes nothing on screen, so the click looks dead. `terminal.peek` shows it.
+- A click on a terminal's row cannot leave the keyboard with the panel: the command it runs
+  moves Herdr's focus, and the keyboard follows. Say so, and give the panel another way to
+  take the keyboard.
+- `herdr-app check` does not lay rows out. A row that draws wrongly passes it; only a frame
+  from a running window shows it.
+- Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux, on this revision. It loads
+  under `herdr-app check` and the tree logic passes its tests. In a running window with
+  made-up agents, with clicks and keys sent to it: the picture above (dark theme); a click on
+  a row with a pane, on one without and on a group row; `down`, `up`, `left`, `right`,
+  `enter`, `l`, `/` and `escape`; a search for "claude"; a fold that rolls "Needs you" up; and
+  a dotted guide passing a member's helper. Not tried: the machine filter, a second machine, a
+  panel narrower than 380px, the light theme on this revision, and the popped-out window's
+  close button. Not checked on macOS or Windows.
 
 ## Done when
 
 - `herdr-app check mods/agent-tree` passes.
 - `bun test` in this folder passes.
 - An agent started by another with `hc run` sits under it on a solid guide, and a click on it
-  focuses its pane.
+  shows it in a peek.
+- A click on a row whose terminal has a pane focuses that pane.
 - A terminal labelled only `crew.lead=t12` sits under `t12` on a dotted guide.
 - With that parent ended and both carrying the same `crew.run` label, the child sits under
   "crew <run>" "(lead gone)" on a dotted guide.
 - A blocked child under a folded parent puts "Needs you" on the parent's row.
 - On a row with two lines, each guide joins the rows above and below it.
-- With the focused terminal's row lit and nothing selected, `down` lights the row below it and
-  no other row stays lit.
+- After a click on an empty part of the panel, with the focused terminal's row lit, `down`
+  lights the row below it and no other row stays lit.
 - Typing "claude" in the search field keeps an unnamed row that reads "Claude Code".
 - Under `herdr-app check` it starts no timer and writes nothing.

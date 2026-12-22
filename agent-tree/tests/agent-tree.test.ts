@@ -339,7 +339,7 @@ describe("agent-tree pure forest and helpers", () => {
     expect([...allIds(forest)].sort()).toEqual(["c1", "c2", "r"]);
   });
 
-  test("12. jumpOf maps paned agent to pane.focus, unpaned agent to agent.focus, shell to terminal.peek, crew to null", () => {
+  test("12. jumpOf maps paned agent to pane.focus, unpaned agent and shell to terminal.peek, crew to null", () => {
     const terms = [
       term({ address: "t1", status: null, program: shellProg }),
       term({ address: "t2", parent: "t1", status: "working" }),
@@ -350,7 +350,8 @@ describe("agent-tree pure forest and helpers", () => {
     const forest = buildForest(terms, agents);
 
     expect(jumpOf(forest.byId.get("t2"))).toEqual({ command: "pane.focus", args: { pane: "pane-2" } });
-    expect(jumpOf(forest.byId.get("t3"))).toEqual({ command: "agent.focus", args: { terminal: "t3" } });
+    // Seen on Herdr 0.1.21: `agent.focus` on a terminal with no pane changes nothing on screen.
+    expect(jumpOf(forest.byId.get("t3"))).toEqual({ command: "terminal.peek", args: { terminal: "t3" } });
     expect(jumpOf(forest.byId.get("t1"))).toEqual({ command: "terminal.peek", args: { terminal: "t1" } });
     expect(jumpOf(forest.byId.get("crew:/orphan-crew"))).toBeNull();
   });

@@ -90,9 +90,10 @@ labelled `crew.role=lead` for a run that has a shown row on the same machine. Te
 An agent whose recorded parent has ended, and that has neither a live `crew.lead` target nor a
 `crew.run` label, becomes a root with the "parent ended" badge. A recorded parent link that
 would close a loop is dropped, and that agent carries the same badge. A `crew.lead` label that
-would close a loop is dropped too: the terminal then goes under its run's lead when that is
-another terminal it can go under, and is a root otherwise. Nothing is inferred from sharing a
-tab or a space.
+would close a loop is dropped too, and rules 3 and 4 then apply: the terminal goes under its
+run's lead, or under the group row when no such lead is live. It is a root when it has no
+`crew.run` label, or when its run's lead would close a loop as well. Nothing is inferred from
+sharing a tab or a space.
 
 **Order.** Roots: this computer, then the machines Herdr lists in its order, then the machines
 its open spaces are on, then any other machine by name. Within a machine the most urgent tree
@@ -105,9 +106,9 @@ unfolds. The "lead" button goes to the nearest row above labelled lead, else to 
 agent above, else to the topmost plain terminal above.
 
 **The lit row.** One row at most is lit, and it is the row the keys act on. It is the row of
-the terminal Herdr has focused, until `down` or `up` moves it. A selection made that way lasts
-until Herdr's focus moves, and then the lit row follows the focused terminal again. When the
-focused terminal has no row and nothing is selected, no row is lit.
+the terminal Herdr has focused, until `down`, `up`, `enter` or a click on a row selects one. A
+selection lasts until Herdr's focus moves, and then the lit row follows the focused terminal
+again. When the focused terminal has no row and nothing is selected, no row is lit.
 
 **Keys.** They work once the panel has the keyboard, which a click on a row gives it. `down`
 or `j` and `up` or `k` move the lit row, and start at the first row when none is lit. `enter`
@@ -200,9 +201,10 @@ The example needs `hc` and the two agents it names. The mod needs neither.
   and the selected row alike leaves two lit rows and no way to tell which one `enter` takes.
 - Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux: it loads under `herdr-app
   check` and the tree logic passes its tests. The picture above shows the panel in a running
-  window, in the dark theme, with made-up agents; it was taken one revision before this one,
-  and no row in it is drawn differently now. Clicks and keys were not tried in a window. Not
-  checked on macOS or Windows.
+  window, in the dark theme, with made-up agents. It was taken one revision before this one,
+  and this revision has not been drawn in a window: the lit row, the style of a passing guide
+  and the keys are held by tests of the tree logic only. Clicks and keys were not tried in a
+  window. Not checked on macOS or Windows.
 
 ## Done when
 

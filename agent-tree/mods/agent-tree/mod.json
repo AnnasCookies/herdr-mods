@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "title": "Agent tree",
+  "overlay": { "kind": "window", "key": "agent-tree", "width": 460, "height": 680 },
+  "palette": [{ "title": "Agent tree", "command": "mod.open", "args": { "name": "agent-tree" }, "words": "agents crew lead parent hierarchy" }]
+}

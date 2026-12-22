@@ -18,7 +18,7 @@ By hand: copy `agent-tree/mods/agent-tree/` into the `mods/` folder of your Herd
 `~/.config/herdr-app` unless `HERDR_APP_HOME` names another, then check the folder you copied:
 
 ```sh
-herdr-app check <your Herdr home>/mods/agent-tree
+herdr-app check "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/agent-tree"
 ```
 
 To remove a mod, delete its folder.
@@ -54,5 +54,5 @@ window. Not checked on macOS or Windows.
 
 MIT, see [LICENSE](LICENSE). Three short pieces are taken or adapted from Herdr's own mods,
 which are under the Apache License 2.0. They are marked where they stand and listed in
-[THIRD_PARTY.md](THIRD_PARTY.md). Each mod's two source files name both licences at the top, so
-a copy of the mod's folder alone still says where it is from.
+[THIRD_PARTY.md](THIRD_PARTY.md). Each mod's own folder carries both licence texts, and its two
+source files name both licences at the top, so a copy of the folder alone is complete.

@@ -491,21 +491,27 @@ export function visibleRows(forest, collapsed = new Set()) {
 
 /**
  * Index of the one row the panel lights and the keys act on, or -1 for none: the selected row
- * while it is shown, else the row of the terminal Herdr has focused.
+ * while it is shown, else the row of the terminal Herdr has focused. Herdr's own word on which
+ * terminal that is comes first; the flag on an agent's record is used only when Herdr names
+ * none, so that a second flagged agent can never take the place of the focused one.
  */
 export function cursorIndex(rows, selectedId, focusedId = null) {
   if (!Array.isArray(rows)) return -1;
-  const selected = selectedId == null ? -1 : rows.findIndex((r) => r.node.id === selectedId);
+  const at = (id) => (id == null ? -1 : rows.findIndex((r) => r.node.id === id));
+  const selected = at(selectedId);
   if (selected >= 0) return selected;
-  return rows.findIndex((r) => r.node.focused || (focusedId != null && r.node.id === focusedId));
+  if (focusedId != null) return at(focusedId);
+  return rows.findIndex((r) => r.node.focused);
 }
 
 /**
- * The selection to keep when Herdr's focus may have moved. Once it has, the selection is
- * dropped, so that the lit row follows the focused terminal again.
+ * The selection to keep for this draw, or null. It is dropped once Herdr's focus has moved to
+ * another terminal, so that the lit row follows the focused terminal again, and once its row
+ * is no longer shown, so that it cannot come back when the row does.
  */
-export function selectionAfterFocus(selectedId, previousFocus, focus) {
-  return previousFocus === focus ? selectedId : null;
+export function keepSelection(rows, selectedId, previousFocus, focus) {
+  if (selectedId == null || previousFocus !== focus) return null;
+  return Array.isArray(rows) && rows.some((r) => r.node.id === selectedId) ? selectedId : null;
 }
 
 /**

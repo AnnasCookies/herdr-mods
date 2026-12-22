@@ -13,7 +13,7 @@ import {
 } from "herdr";
 import {
   LOCAL_MACHINE, allIds, blockShown, buildForest, cleanTitle, cursorIndex, displayNameOf, filterForest, fmtAge, hasBlock, jumpOf, leadOf,
-  rollup, selectionAfterFocus, stepSelection, visibleRows,
+  keepSelection, rollup, stepSelection, visibleRows,
 } from "./tree.js";
 
 const NAME = "agent-tree";
@@ -485,10 +485,12 @@ export default class AgentTree extends View {
     const rows = overflow > 0 ? allRows.slice(0, MAX_ROWS) : allRows;
 
     const wide = this.width >= WIDE_PX;
-    const focusedTerm = focused()?.terminal ?? null;
-    // A selection made with the keys lasts until Herdr's focus moves; then the lit row follows
-    // the focused terminal again.
-    this.selectedId = selectionAfterFocus(this.selectedId, this.lastFocus, focusedTerm);
+    // When this panel itself holds Herdr's focus, as a copy docked in a pane does, Herdr names
+    // no terminal. That is not a move to another terminal: the last one named still counts.
+    const focusedTerm = focused()?.terminal ?? this.lastFocus;
+    // A selection lasts until Herdr's focus moves to another terminal or its row is no longer
+    // shown; then the lit row follows the focused terminal again.
+    this.selectedId = keepSelection(rows, this.selectedId, this.lastFocus, focusedTerm);
     this.lastFocus = focusedTerm;
     const lit = cursorIndex(rows, this.selectedId, focusedTerm);
     const litId = lit >= 0 ? rows[lit].node.id : null;

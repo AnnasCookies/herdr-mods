@@ -56,9 +56,10 @@ at the row's middle and carries on below; on the last row of a run it turns a 5p
 and stops. A dotted guide is 2px dots in `dim`, 5px apart within a row and 4px apart where one
 row's dots meet the next row's, with two more for the branch; the outer branch dot sits in the
 4px space beside the guide's 12px cell. Both are drawn to the row's own height, so a guide
-runs unbroken from row to row. A row's own branch is drawn in the style of its link. A guide
-that only passes a row is on its way to a later row, and takes that row's style: a dotted run
-stays dotted past the rows beneath one of its members.
+runs unbroken from row to row. A row's own branch is drawn in the style of its link, and so
+is the rest of the guide on that row. A guide that only passes a row is on its way to a later
+row, and takes that row's style: a dotted run stays dotted past the rows beneath one of its
+members.
 
 With nothing to show the rows area reads "No live agents." or "Nothing matches the current
 filter.". Past 500 rows it stops and reads "<n> more — narrow the filter".
@@ -90,9 +91,11 @@ labelled `crew.role=lead` for a run that has a shown row on the same machine. Te
 An agent whose recorded parent has ended, and that has neither a live `crew.lead` target nor a
 `crew.run` label, becomes a root with the "parent ended" badge. A recorded parent link that
 would close a loop is dropped, and that agent carries the same badge. A `crew.lead` label that
-would close a loop is dropped too, and rules 3 and 4 then apply: the terminal goes under its
-run's lead, or under the group row when no such lead is live. It is a root when it has no
-`crew.run` label, or when its run's lead would close a loop as well. Nothing is inferred from
+would close a loop is dropped too, and rules 3 and 4 then apply to a terminal they cover: it
+goes under its run's lead, or under the group row when no such lead is live. It is a root when
+it has no `crew.run` label, when it is itself labelled lead, or when its run's lead would
+close a loop as well; and it then carries the "parent ended" badge if it had a recorded
+parent. Nothing is inferred from
 sharing a tab or a space.
 
 **Order.** Roots: this computer, then the machines Herdr lists in its order, then the machines
@@ -100,24 +103,28 @@ its open spaces are on, then any other machine by name. Within a machine the mos
 comes first, then the row whose own status changed most recently (for a group row, the most
 recent of its members), then by address. Children: the same without the machine.
 
-**Clicks.** A row selects it and goes there. A terminal with a pane is focused in its pane,
-and Herdr switches to its space and tab. A terminal with no pane, which is what a helper
-started with `hc run` is, is shown in Herdr's peek. A group row folds. The chevron folds and
-unfolds. The "lead" button goes to the nearest row above labelled lead, else to the topmost
-agent above, else to the topmost plain terminal above.
+**Clicks.** A row selects it and goes there. An agent with a pane is focused in its pane, and
+Herdr switches to its space and tab. An agent with no pane, which is what a helper started
+with `hc run` is, is shown in Herdr's peek, and so is any plain terminal: the panel knows a
+pane only from Herdr's list of agents. A group row folds, except while searching. The chevron
+folds and unfolds. The "lead" button goes to the nearest row above labelled lead, else to the
+topmost agent above, else to the topmost plain terminal above.
 
 **The lit row.** One row at most is lit, and it is the row the keys act on. It is the row of
 the terminal Herdr has focused, until `down`, `up`, `enter` or a click on a row selects one. A
-selection lasts until Herdr's focus moves, and then the lit row follows the focused terminal
-again. When the focused terminal has no row and nothing is selected, no row is lit.
+selection lasts until Herdr's focus moves to another terminal or its row is no longer shown,
+and then the lit row follows the focused terminal again. The panel taking the focus itself
+does not count as a move. When the focused terminal has no row and nothing is selected, no row
+is lit.
 
 **Keys.** They work while the panel has the keyboard. It gets it from a click on an empty part
-of the panel or on a group row, and from `escape` in the search field. A click on a
-terminal's row goes to that terminal, and the keyboard goes with it: the next key is typed
+of the panel or on a group row, and from `escape` in the search field. A click on the row of
+an agent with a pane goes to that agent, and the keyboard goes with it: the next key is typed
 there, not here. `down` or `j` and `up` or `k` move the lit row, and start at the first row
 when none is lit. `enter` goes to the lit row, or folds it when it is a group row; `l` goes to
-its lead; `left` folds it and `right` unfolds it, except while searching. With no row lit
-these four do nothing. `/` moves to the search field and `escape` leaves it.
+its lead; `left` folds it and `right` unfolds it. While searching, nothing folds. With no row
+lit these four do nothing. Moving the lit row does not scroll the list to it. `/` moves to the
+search field and `escape` leaves it.
 
 **Filters.** "Active" keeps working and blocked agents with the rows above them. "Crews" keeps
 trees that hold a link of either kind, a `crew.run` label or a "parent ended" badge, so an
@@ -209,14 +216,21 @@ The example needs `hc` and the two agents it names. The mod needs neither.
   take the keyboard.
 - `herdr-app check` does not lay rows out. A row that draws wrongly passes it; only a frame
   from a running window shows it.
-- Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux, on this revision. It loads
-  under `herdr-app check` and the tree logic passes its tests. In a running window with
-  made-up agents, with clicks and keys sent to it: the picture above (dark theme); a click on
-  a row with a pane, on one without and on a group row; `down`, `up`, `left`, `right`,
-  `enter`, `l`, `/` and `escape`; a search for "claude"; a fold that rolls "Needs you" up; and
-  a dotted guide passing a member's helper. Not tried: the machine filter, a second machine, a
-  panel narrower than 380px, the light theme on this revision, and the popped-out window's
-  close button. Not checked on macOS or Windows.
+- The keys move the lit row without scrolling to it, so in a list longer than the panel the
+  lit row can be out of sight.
+- Past the 500-row limit a selected or focused row is not lit, and `down` starts at the top.
+- Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux. It loads under `herdr-app
+  check` and the tree logic passes its tests. One revision before this one, in a running
+  window with made-up agents and with clicks and keys sent to it, these were seen: the picture
+  above (dark theme); a click on a row with a pane, on one without and on a group row; `down`,
+  `up`, `right`, `enter`, `l` and `escape`; a search for "claude"; a fold that rolls "Needs
+  you" up; and a dotted guide passing a member's helper. The panel was the popped-out window
+  each time. This revision changes which focus wins and when a selection is dropped, and has
+  not been drawn in a window.
+- Not tried in a window: `left`; `/`; where the next key goes after a peek opens; the panel
+  docked in a pane or a layout block; the machine filter and a second machine; a panel
+  narrower than 380px; the light theme since the first revision; the close button. Not checked
+  on macOS or Windows.
 
 ## Done when
 
@@ -224,13 +238,13 @@ The example needs `hc` and the two agents it names. The mod needs neither.
 - `bun test` in this folder passes.
 - An agent started by another with `hc run` sits under it on a solid guide, and a click on it
   shows it in a peek.
-- A click on a row whose terminal has a pane focuses that pane.
+- A click on the row of an agent with a pane focuses that pane.
 - A terminal labelled only `crew.lead=t12` sits under `t12` on a dotted guide.
 - With that parent ended and both carrying the same `crew.run` label, the child sits under
   "crew <run>" "(lead gone)" on a dotted guide.
 - A blocked child under a folded parent puts "Needs you" on the parent's row.
 - On a row with two lines, each guide joins the rows above and below it.
-- After a click on an empty part of the panel, with the focused terminal's row lit, `down`
-  lights the row below it and no other row stays lit.
+- With the panel popped out: after a click on an empty part of it, with the focused terminal's
+  row lit, `down` lights the row below it and no other row stays lit.
 - Typing "claude" in the search field keeps an unnamed row that reads "Claude Code".
 - Under `herdr-app check` it starts no timer and writes nothing.

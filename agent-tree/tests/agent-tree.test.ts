@@ -16,12 +16,12 @@ const {
   displayNameOf,
   filterForest,
   jumpOf,
+  keepSelection,
   leadOf,
   machineOf,
   normStatus,
   qualify,
   rollup,
-  selectionAfterFocus,
   stepSelection,
   visibleRows,
 } = T as any;
@@ -444,6 +444,10 @@ describe("agent-tree, what the second read found", () => {
     expect(cursorIndex(rows, null, null)).toBe(-1);
     expect(cursorIndex(rows, null, "t9")).toBe(-1);
     expect(cursorIndex([{ node: { id: "t1" } }, { node: { id: "t2", focused: true } }], null, null)).toBe(1);
+    // Herdr's own word on the focused terminal beats a flag on another agent's record.
+    const flagged = [{ node: { id: "t1", focused: true } }, { node: { id: "t2" } }];
+    expect(cursorIndex(flagged, null, "t2")).toBe(1);
+    expect(cursorIndex(flagged, null, "t9")).toBe(-1);
   });
 
   test("21. down and up move from the lit row when it is the focused terminal's", () => {
@@ -452,10 +456,12 @@ describe("agent-tree, what the second read found", () => {
     expect(stepSelection(rows, "t1", 1, "t3")).toBe("t2");
   });
 
-  test("22. a selection lasts until Herdr's focus moves", () => {
-    expect(selectionAfterFocus("t3", "t1", "t1")).toBe("t3");
-    expect(selectionAfterFocus("t3", "t1", "t2")).toBeNull();
-    expect(selectionAfterFocus("t3", "t1", null)).toBeNull();
+  test("22. a selection lasts until Herdr's focus moves or its row is no longer shown", () => {
+    expect(keepSelection(rows, "t3", "t1", "t1")).toBe("t3");
+    expect(keepSelection(rows, "t3", "t1", "t2")).toBeNull();
+    // A row that is folded away, filtered out or ended takes its selection with it for good.
+    expect(keepSelection(rows, "t9", "t1", "t1")).toBeNull();
+    expect(keepSelection(rows, null, "t1", "t1")).toBeNull();
   });
 
   test("23. a guide that passes a row is drawn in the style of the link it runs on to", () => {

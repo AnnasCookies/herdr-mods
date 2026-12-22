@@ -15,10 +15,10 @@ Ask your agent in Herdr to add the mod's folder, for example
 files first and tells you what the mod runs.
 
 By hand: copy `agent-tree/mods/agent-tree/` into the `mods/` folder of your Herdr home, which is
-`~/.config/herdr-app` unless `HERDR_APP_HOME` names another, then run
+`~/.config/herdr-app` unless `HERDR_APP_HOME` names another, then check the folder you copied:
 
 ```sh
-herdr-app check ~/.config/herdr-app/mods/agent-tree
+herdr-app check <your Herdr home>/mods/agent-tree
 ```
 
 To remove a mod, delete its folder.
@@ -34,7 +34,7 @@ runs, reads and writes.
 
 | Mod | Runs programs | Network | Files | Keeps |
 | --- | --- | --- | --- | --- |
-| Agent tree | No | No | None of yours; the app draws its icons | Folded rows (by terminal address or run name), the mode and the machine filter, in the mod's local storage |
+| Agent tree | No | No | None of yours; the app draws its icons | Folded rows (by terminal address, or by machine and run name for a group row), the mode and the machine filter, in the mod's local storage |
 
 ## Tests
 
@@ -53,4 +53,5 @@ Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux: each mod loads unde
 
 MIT, see [LICENSE](LICENSE). Three short pieces are taken or adapted from Herdr's own mods,
 which are under the Apache License 2.0. They are marked where they stand and listed in
-[THIRD_PARTY.md](THIRD_PARTY.md).
+[THIRD_PARTY.md](THIRD_PARTY.md). Each mod's two source files name both licences at the top, so
+a copy of the mod's folder alone still says where it is from.

@@ -10,7 +10,8 @@ read alike. Three pieces come from that file. Each carries a comment where it st
 where it is from and what was changed:
 
 - `agent-tree/mods/agent-tree/tree.js`, `CLEAN_TITLE_RE`: the expression that strips status
-  glyphs from a title, taken as it is from `clean`; named and exported here.
+  glyphs from a title, taken as it is from `clean`; it has a name here, and `cleanTitle`
+  exports its use.
 - `agent-tree/mods/agent-tree/tree.js`, `fmtAge`: adapted from `age`; it takes the start time and
   the clock, not a duration.
 - `agent-tree/mods/agent-tree/main.js`, `mark`: the status mark, taken with its layout changed

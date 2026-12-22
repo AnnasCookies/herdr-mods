@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+// Agent tree, from github.com/AnnasCookies/herdr-mods, under the MIT licence. The piece marked
+// below as Herdr's is under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+//
 // Agent tree: live hierarchy of every agent and crew across all connected machines, showing
 // recorded parentage, crew fallbacks (when a lead ended or a session was relabelled), and
 // one-click focus or jump-to-lead. Zero `hc` subprocess calls: all data comes from live `herdr`
@@ -8,8 +12,8 @@ import {
   agents, checking, closeOverlay, focused, layout, machines, openOverlay, panes, props, run, spaces, terminals, theme, window,
 } from "herdr";
 import {
-  LOCAL_MACHINE, allIds, blockShown, buildForest, cleanTitle, displayNameOf, filterForest, fmtAge, hasBlock, jumpOf, leadOf, rollup,
-  stepSelection, visibleRows,
+  LOCAL_MACHINE, allIds, blockShown, buildForest, cleanTitle, cursorIndex, displayNameOf, filterForest, fmtAge, hasBlock, jumpOf, leadOf,
+  rollup, selectionAfterFocus, stepSelection, visibleRows,
 } from "./tree.js";
 
 const NAME = "agent-tree";
@@ -188,6 +192,7 @@ export default class AgentTree extends View {
     this.width = 420;
     this.hovered = null;
     this.selectedId = null;
+    this.lastFocus = null;
     this.machineMenuOpen = false;
     this.searchFocused = false;
     this.lastPrunedAt = 0;
@@ -302,13 +307,14 @@ export default class AgentTree extends View {
       .child(label);
   }
 
-  renderRow(entry, t, byId, collapsed, now, wide, focusedTerm, searching) {
-    const { node, guides } = entry;
+  renderRow(entry, t, byId, collapsed, now, wide, litId, searching) {
+    const { node, guides, kinds } = entry;
     const isFolded = collapsed.has(node.id);
     const hasKids = node.children.length > 0;
     const lead = leadOf(node, byId);
     const isRootLead = lead === null && node.kind !== "crew" && hasKids;
-    const isSelected = this.selectedId === node.id || node.focused || (focusedTerm && node.id === focusedTerm);
+    // One row is lit, and it is the row the keys act on.
+    const isSelected = node.id === litId;
     const isHovered = this.hovered === node.id;
     const displayName = displayNameOf(node);
     const cleaned = cleanTitle(node.title);
@@ -321,7 +327,6 @@ export default class AgentTree extends View {
     const rolledStatus = isFolded && hasKids ? rollup(node) : node.status;
     const pic = appIcon(node, 14, t);
     const ageText = fmtAge(node.since, now);
-    const isCrewEdge = node.edge === "crew";
 
     return h_flex().id(`at-row-${node.id}`).flex_none().h(rowH).px(6).gap(4).items_center().rounded(6)
       .cursor_pointer()
@@ -340,7 +345,7 @@ export default class AgentTree extends View {
         this.runJump(node, cx, searching);
         cx.notify();
       })
-      .children(guides.map((g, idx) => guideCell(g, isCrewEdge && idx === guides.length - 1, rowH, t)))
+      .children(guides.map((g, idx) => guideCell(g, kinds[idx] === "crew", rowH, t)))
       .child(
         div().id(`at-chev-${node.id}`).w(14).h(20).flex().items_center().justify_center().flex_none()
           .when(hasKids && !searching, (el) => el.rounded(4).hover((s) => s.bg(t.hover))
@@ -391,7 +396,7 @@ export default class AgentTree extends View {
         h_flex().id(`at-lead-${node.id}`).h(20).px(5).gap(3).flex_none().items_center().rounded(5)
           .bg(t.chrome).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.selected).text_color(t.foreground))
-          .tooltip(`Jump to lead (${lead.name || lead.id})`)
+          .tooltip(`Jump to lead (${displayNameOf(lead)})`)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); this.runJump(lead, cx); })
           .child(svg(`${ASSETS}/lead.svg`).size(11))
@@ -406,7 +411,7 @@ export default class AgentTree extends View {
       .child(mark(t, rolledStatus, !wide));
   }
 
-  handleKey(event, rows, byId, collapsed, searching, cx) {
+  handleKey(event, rows, byId, collapsed, searching, focusedTerm, cx) {
     if (this.searchFocused) {
       if (event.key === "escape") {
         this.search.blur();
@@ -423,19 +428,29 @@ export default class AgentTree extends View {
       return;
     }
     if (!rows.length) return;
-    const current = (rows.find((r) => r.node.id === this.selectedId) ?? rows[0]).node;
 
     if (event.key === "down" || event.key === "j") {
-      this.selectedId = stepSelection(rows, this.selectedId, 1);
+      this.selectedId = stepSelection(rows, this.selectedId, 1, focusedTerm);
       cx.stop_propagation();
       cx.notify();
-    } else if (event.key === "up" || event.key === "k") {
-      this.selectedId = stepSelection(rows, this.selectedId, -1);
+      return;
+    }
+    if (event.key === "up" || event.key === "k") {
+      this.selectedId = stepSelection(rows, this.selectedId, -1, focusedTerm);
       cx.stop_propagation();
       cx.notify();
-    } else if (event.key === "enter") {
+      return;
+    }
+
+    // The other keys act on the lit row. With none lit there is nothing for them to act on.
+    const at = cursorIndex(rows, this.selectedId, focusedTerm);
+    if (at < 0) return;
+    const current = rows[at].node;
+    if (event.key === "enter") {
+      this.selectedId = current.id;
       this.runJump(current, cx, searching);
       cx.stop_propagation();
+      cx.notify();
     } else if (event.key === "l") {
       const lead = leadOf(current, byId);
       if (lead) { this.runJump(lead, cx, searching); cx.stop_propagation(); }
@@ -471,6 +486,12 @@ export default class AgentTree extends View {
 
     const wide = this.width >= WIDE_PX;
     const focusedTerm = focused()?.terminal ?? null;
+    // A selection made with the keys lasts until Herdr's focus moves; then the lit row follows
+    // the focused terminal again.
+    this.selectedId = selectionAfterFocus(this.selectedId, this.lastFocus, focusedTerm);
+    this.lastFocus = focusedTerm;
+    const lit = cursorIndex(rows, this.selectedId, focusedTerm);
+    const litId = lit >= 0 ? rows[lit].node.id : null;
     const isOverlay = Boolean(props()?.overlay);
     const expandableIds = allIds(filtered);
 
@@ -490,7 +511,7 @@ export default class AgentTree extends View {
             .child(m ?? "this computer"),
         );
       }
-      renderedItems.push(this.renderRow(entry, t, filtered.byId, collapsed, now, wide, focusedTerm, searching));
+      renderedItems.push(this.renderRow(entry, t, filtered.byId, collapsed, now, wide, litId, searching));
     }
 
     const machineLabel =
@@ -502,7 +523,7 @@ export default class AgentTree extends View {
 
     return v_flex().id("agent-tree").size_full().min_h(0).overflow_hidden().bg(t.surface).text_color(t.foreground)
       .track_focus(this.focus)
-      .on_key_down((event, cx) => this.handleKey(event, rows, filtered.byId, collapsed, searching, cx))
+      .on_key_down((event, cx) => this.handleKey(event, rows, filtered.byId, collapsed, searching, focusedTerm, cx))
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.width) >= 1) { this.width = size.width; cx.notify(); }
       })

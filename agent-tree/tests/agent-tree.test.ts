@@ -12,6 +12,7 @@ const {
   allIds,
   buildForest,
   cleanTitle,
+  displayNameOf,
   filterForest,
   jumpOf,
   leadOf,
@@ -19,6 +20,7 @@ const {
   normStatus,
   qualify,
   rollup,
+  stepSelection,
   visibleRows,
 } = T as any;
 
@@ -398,6 +400,33 @@ describe("agent-tree label links", () => {
     ];
     const forest = buildForest(terms, []);
     expect(forest.byId.get("t2")).toMatchObject({ parentId: "t1", edge: "parent" });
+  });
+});
+
+describe("agent-tree rows", () => {
+  const rows = ["t1", "t2", "t3"].map((id) => ({ node: { id } }));
+
+  test("17. with no row selected, down and up both start at the first row", () => {
+    expect(stepSelection(rows, null, 1)).toBe("t1");
+    expect(stepSelection(rows, null, -1)).toBe("t1");
+    // A selected row that is no longer shown (its agent ended, or a filter hid it) counts as none.
+    expect(stepSelection(rows, "t9", 1)).toBe("t1");
+    expect(stepSelection([], "t1", 1)).toBeNull();
+  });
+
+  test("18. down and up move one row from the selected one and stop at the ends", () => {
+    expect(stepSelection(rows, "t1", 1)).toBe("t2");
+    expect(stepSelection(rows, "t2", -1)).toBe("t1");
+    expect(stepSelection(rows, "t3", 1)).toBe("t3");
+    expect(stepSelection(rows, "t1", -1)).toBe("t1");
+  });
+
+  test("19. a terminal with no name is called by its program before its role", () => {
+    expect(displayNameOf({ id: "t6", name: null, role: "lead", program: agentProg })).toBe("Claude Code");
+    expect(displayNameOf({ id: "t6", name: "coordinator", role: "lead", program: agentProg })).toBe("coordinator");
+    expect(displayNameOf({ id: "t6", name: null, role: "lead", program: null })).toBe("lead");
+    expect(displayNameOf({ id: "t6", name: null, role: null, program: null })).toBe("t6");
+    expect(displayNameOf({ id: "crew:/migration", kind: "crew", name: "migration" })).toBe("crew migration");
   });
 });
 

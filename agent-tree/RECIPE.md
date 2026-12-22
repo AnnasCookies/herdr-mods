@@ -6,6 +6,8 @@ from labels, for when the parent has ended or was never recorded. Each row shows
 status, how long it has been in it and where it lives, and one click goes to the agent or to its
 lead.
 
+![Agent tree](preview.png)
+
 ## What you see
 
 Top to bottom, on the theme's `surface` colour:
@@ -30,8 +32,9 @@ Top to bottom, on the theme's `surface` colour:
    name. Left to right:
    - indent guides in 12px cells, then an 11px chevron on rows that have children;
    - the program's 14px icon when it has one; a group row has an icon of its own;
-   - the name in 12px. It is semibold on a group, on a row labelled `crew.role=lead`, and on an
-     agent that has children and no lead above it;
+   - the name in 12px: the terminal's own name, and with none its program's name ("Claude
+     Code"), then its role label, then its address. It is semibold on a group, on a row
+     labelled `crew.role=lead`, and on an agent that has children and no lead above it;
    - small 10px badges on `raised`: the role label ("lead", "reviewer"); "lead" in `accent` on
      an agent that has children and no lead above it, unless its role label already says lead;
      "parent ended" in `dim` (see "Who sits under whom");
@@ -46,9 +49,13 @@ Top to bottom, on the theme's `surface` colour:
 4. **Footer**, 10px `dim`, 1px `border` line above: "Enter focus · l jump to lead · ←/→ fold ·
    / search · solid = parent, dotted = crew".
 
-A solid guide is a 1.5px line in the `input` colour with a rounded corner. A dotted guide is a
-run of 2px dots in `dim`. With nothing to show the rows area reads "No live agents." or "Nothing
-matches the current filter.". Past 500 rows it stops and reads "<n> more — narrow the filter".
+A solid guide is a 1.5px line in the `input` colour. On a row it passes it has a square branch
+at the row's middle and carries on below; on the last row of a run it turns a 5px rounded corner
+and stops. A dotted guide is 2px dots in `dim`, 5px apart, with two more for the branch. Both
+are drawn to the row's own height, so a guide runs unbroken from row to row.
+
+With nothing to show the rows area reads "No live agents." or "Nothing matches the current
+filter.". Past 500 rows it stops and reads "<n> more — narrow the filter".
 
 ## How it behaves
 
@@ -89,8 +96,9 @@ unfolds. The "lead" button goes to the nearest row above labelled lead, else to 
 agent above, else to the topmost plain terminal above.
 
 **Keys.** They work once the panel has the keyboard, which a click on a row gives it. `down`
-or `j` and `up` or `k` move the selection, `enter` goes there, `l` goes to its lead, `left`
-folds, `right` unfolds, `/` moves to the search field and `escape` leaves it.
+or `j` and `up` or `k` move the selection, and start at the first row when no shown row is
+selected. `enter` goes there, `l` goes to its lead, `left` folds, `right` unfolds, `/` moves to
+the search field and `escape` leaves it.
 
 **Filters.** "Active" keeps working and blocked agents with the rows above them. "Crews" keeps
 trees that hold a link of either kind, a `crew.run` label or a "parent ended" badge, so an
@@ -150,6 +158,10 @@ The example needs `hc` and the two agents it names. The mod needs neither.
 - A plain terminal that a `crew.lead` label names, or that is labelled lead of a run, stays in
   the tree even when every agent that pointed at it ended up under a recorded parent. It then
   shows as a root with nothing beneath it.
+- Draw each guide to its row's height, 28 or 38px. One sized for the short row leaves gaps on
+  the tall one, and the list's 1px gap between rows needs bridging too.
+- Keep the pieces of a solid guide from overlapping. The theme's `input` colour can be
+  translucent, and a stretch drawn twice shows as a brighter one.
 - A group row needs an id of its own: `crew:<machine>/<run>`, and `crew:/<run>` on this
   computer, so two machines running the same run name stay apart.
 - The tree is only as deep as the parents the core recorded and the labels you set. `hc run`
@@ -169,7 +181,9 @@ The example needs `hc` and the two agents it names. The mod needs neither.
 - Removing the mod leaves its three keys in local storage.
 - Limits: 500 rows; folding is kept for 30 days.
 - Checked on Herdr app 0.1.21 with herdr-core 0.1.23 on Linux: it loads under `herdr-app
-  check`, and the tree logic passes its tests. Not checked on macOS or Windows.
+  check`, the tree logic passes its tests, and the picture above is that build in a running
+  window, in the dark theme, showing made-up agents. Clicks and keys were not tried there. Not
+  checked on macOS or Windows.
 
 ## Done when
 
@@ -181,4 +195,5 @@ The example needs `hc` and the two agents it names. The mod needs neither.
 - With that parent ended and both carrying the same `crew.run` label, the child sits under
   "crew <run>" "(lead gone)" on a dotted guide.
 - A blocked child under a folded parent puts "Needs you" on the parent's row.
+- On a row with two lines, each guide joins the rows above and below it.
 - Under `herdr-app check` it starts no timer and writes nothing.

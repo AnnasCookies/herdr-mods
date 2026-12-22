@@ -466,6 +466,27 @@ export function visibleRows(forest, collapsed = new Set()) {
   return rows;
 }
 
+/**
+ * The row `down` (delta 1) or `up` (delta -1) moves the selection to, or null with no rows.
+ * With no row selected, or with the selected row no longer shown, either key starts at the top.
+ */
+export function stepSelection(rows, selectedId, delta) {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const idx = rows.findIndex((r) => r.node.id === selectedId);
+  if (idx < 0) return rows[0].node.id;
+  return rows[Math.min(rows.length - 1, Math.max(0, idx + delta))].node.id;
+}
+
+/**
+ * What a row is called. A terminal with no name of its own takes its program's name before its
+ * role: the role already shows as a badge beside it, and "lead" twice says nothing.
+ */
+export function displayNameOf(node) {
+  if (!node) return "";
+  if (node.kind === "crew") return `crew ${node.name}`;
+  return node.name || node.program?.name || node.role || node.id;
+}
+
 /** Every expandable (non-leaf) node id in the forest, for expand/collapse all. */
 export function allIds(forest, out = new Set()) {
   const nodes = Array.isArray(forest) ? forest : forest?.roots ?? [];

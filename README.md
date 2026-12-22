@@ -18,8 +18,10 @@ By hand: copy `agent-tree/mods/agent-tree/` into the `mods/` folder of your Herd
 `~/.config/herdr-app` unless `HERDR_APP_HOME` names another, then check the folder you copied:
 
 ```sh
-herdr-app check "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/agent-tree"
+herdr-app check ~/.config/herdr-app/mods/agent-tree
 ```
+
+With `HERDR_APP_HOME` set, check `"$HERDR_APP_HOME/mods/agent-tree"` instead.
 
 To remove a mod, delete its folder.
 

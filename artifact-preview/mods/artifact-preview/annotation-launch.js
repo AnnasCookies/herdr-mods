@@ -1,9 +1,11 @@
-// The browser is a separate local process. Only the file the person opened and visible agent
-// addresses cross this boundary. In particular, do not serialise Herdr's full agent or view state.
-import { agents, appHome, exec, notify, terminals } from "herdr";
+// Native tasks and the optional browser editor use the same private, content-bound review file. Only the open file and selected
+// agent metadata cross this boundary. In particular, do not serialise Herdr's full agent or view state.
+import { agents, appHome, exec, terminals } from "herdr";
 import { exists, mkdir, unlink, writeFile } from "fs/promises";
-import { CACHE, NAME, sha1, runSh } from "./host.js";
+import { CACHE, NAME, enc, sha1, runSh } from "./host.js";
 import { clean, nameOf } from "./links.js";
+import { RENDER_HTML_SCRIPT } from "./scripts.js";
+import { fileUrl, MAX_SHOT_HEIGHT, exitMessage } from "./render.js";
 
 export function annotatable(s) {
   if (!s || s.loading || s.note || s.error) return false;
@@ -12,7 +14,7 @@ export function annotatable(s) {
   return ["html", "markdown", "text"].includes(s.kind) && typeof s.text === "string";
 }
 
-function choices() {
+export function choices() {
   const byAddress = new Map(terminals().map((t) => [t.address, t]));
   return agents().map((a) => {
     const t = byAddress.get(a.address);
@@ -26,12 +28,12 @@ function choices() {
   });
 }
 
-export function startAnnotations(view, cx) {
+function describe(view, base, native, recipient) {
   const current = view.current;
   const s = view.shown;
-  if (!current || view.openingAnnotations || !annotatable(s)) return;
+  if (!current || !s) throw new Error("Reopen the file to continue.");
   const directory = `${appHome()}/${CACHE}/annotations`;
-  const base = `${directory}/launch-${sha1(Date.now() + ":" + Math.random()).slice(0, 24)}`;
+
   const temporaryAsset = typeof s.text === "string";
   const picture = s.image ? `${appHome()}/${s.image}` : null;
   const name = clean(nameOf(current.url || current.path), 160);
@@ -63,7 +65,7 @@ export function startAnnotations(view, cx) {
       resolved: false,
     });
   }
-  const descriptor = {
+  return {
     key: sha1(
       JSON.stringify([current.machine ?? null, current.url || current.path, s.kind, s.kind === "html" ? width : null]),
     ),
@@ -76,51 +78,116 @@ export function startAnnotations(view, cx) {
     pages: s.pages || 1,
     width,
     directory,
-    agents: choices(),
+    // A native send may only use the agent and start time displayed for confirmation.
+    agents: native ? (recipient ? [recipient] : []) : choices(),
     temporaryAsset,
     asset: temporaryAsset ? base + ".txt" : s.pdfPath || picture,
-    picture: s.kind === "html" ? picture : null,
+    picture:
+      s.kind === "html"
+        ? picture
+        : native && view.annotations?.picture
+          ? `${appHome()}/${view.annotations.picture.image}`
+          : null,
+    ...(native ? { native } : {}),
     revision: s.kind === "html" ? "html-" + width : "1",
     initial: { version: 1, marks, edits: [], view: s.kind === "html" && !marks.length ? "document" : surface },
   };
-  view.openingAnnotations = true;
-  cx.notify();
-  cx.spawn(async (task) => {
-    const created = [];
-    try {
-      await mkdir(directory, { recursive: true });
-      const prepare = await runSh(
-        'command -v bun >/dev/null || exit 7; [ ! -L "$1" ] && chmod 700 "$1"',
-        [directory],
-        null,
-        5000,
-      );
-      if (prepare.code === 7) throw new Error("Install Bun on this computer to open the annotation editor.");
-      if (prepare.code !== 0) throw new Error("Could not prepare a private folder for annotations.");
-      if (temporaryAsset) {
-        await writeFile(descriptor.asset, s.text);
-        created.push(descriptor.asset);
-      }
-      await writeFile(base + ".json", JSON.stringify(descriptor));
-      created.push(base + ".json");
-      const result = await exec(
-        "bun",
-        ["--no-env-file", `${appHome()}/mods/${NAME}/annotation-server.js`, base + ".json"],
-        { cwd: appHome(), timeout: 30000 },
-      );
-      if (result.code !== 0) throw new Error("Could not open the local editor. Check Bun and your default browser.");
-    } catch (e) {
-      notify({ title: "Could not open annotations", body: clean(String(e), 180), level: "error", timeout: 6000 });
-    } finally {
-      for (const path of created) {
-        try {
-          if (await exists(path)) await unlink(path);
-        } catch {
-          console.log("Preview could not clear an annotation launch file");
-        }
-      }
-      view.openingAnnotations = false;
-      task.notify();
-    }
+}
+
+// Without a browser window, rasterise plain source using the same 900 px preformatted
+// layout as the optional editor. Escape all text before embedding it. The shell only receives paths.
+async function textSheet(descriptor, base, created) {
+  const src = base + ".html";
+  const output = base + ".png";
+  const make = await exec("bun", ["--no-env-file", "-e", TEXT_SHEET, descriptor.asset, src], {
+    cwd: appHome(),
+    timeout: 10000,
   });
+  if (make.code !== 0) throw new Error("Could not prepare the text view.");
+  created.push(src);
+  const result = await runSh(
+    RENDER_HTML_SCRIPT,
+    [enc(fileUrl(src)), enc(output), "900", String(MAX_SHOT_HEIGHT), "off"],
+    null,
+    50000,
+  );
+  if (result.code !== 0)
+    throw new Error(
+      exitMessage(result.code, { kind: "html" }) || "Cannot draw this text. Add a file note or use the browser editor.",
+    );
+  const [width, height, full] = result.stdout.trim().split(/\s+/).map(Number);
+  if (!(width && height) || full > height) {
+    created.push(output);
+    throw new Error("This text exceeds the drawing area. Add a file note or use the browser for the full document.");
+  }
+  return { image: `${CACHE}/annotations/${output.split("/").pop()}`, natural: { width, height } };
+}
+
+const TEXT_SHEET = `
+const [input,out] = process.argv.slice(-2);
+const text = (await Bun.file(input).text()).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+await Bun.write(out,'<!doctype html><meta charset="utf-8"><style>body{margin:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:16px/1.6 ui-monospace,monospace;padding:42px;margin:0}</style><pre>'+text+'</pre><script>document.documentElement.setAttribute("data-herdr-pv-h",Math.max(600,document.querySelector("pre").scrollHeight))</script>');
+`;
+
+export async function dropSheet(picture) {
+  if (!picture?.image) return;
+  try {
+    await unlink(`${appHome()}/${picture.image}`);
+  } catch {
+    console.log("Preview could not clear a generated text picture");
+  }
+}
+
+// Only a deliberate request with no native operation ever starts the browser helper.
+export async function annotationTask(view, native, recipient = null) {
+  const directory = `${appHome()}/${CACHE}/annotations`;
+  const base = `${directory}/launch-${sha1(Date.now() + ":" + Math.random()).slice(0, 24)}`;
+  const descriptor = describe(view, base, native, recipient);
+  const text = view.shown.text;
+  const created = [];
+  try {
+    await mkdir(directory, { recursive: true });
+    const prepare = await runSh(
+      'command -v bun >/dev/null || exit 7; [ ! -L "$1" ] && chmod 700 "$1"',
+      [directory],
+      null,
+      5000,
+    );
+    if (prepare.code === 7) throw new Error("Install Bun on this computer to open annotations.");
+    if (prepare.code !== 0) throw new Error("Could not prepare a private folder for annotations.");
+    if (descriptor.temporaryAsset) {
+      await writeFile(descriptor.asset, text);
+      created.push(descriptor.asset);
+    }
+    if (native?.op === "text") return await textSheet(descriptor, base, created);
+    await writeFile(base + ".json", JSON.stringify(descriptor));
+    created.push(base + ".json");
+    const helper = native ? "annotation-bridge.js" : "annotation-server.js";
+    const timeout = native?.op === "export" ? 560000 : native?.op === "send" ? 240000 : 30000;
+    const result = await exec("bun", ["--no-env-file", `${appHome()}/mods/${NAME}/${helper}`, base + ".json"], {
+      cwd: appHome(),
+      timeout,
+    });
+    if (!native) {
+      if (result.code !== 0) throw new Error("Could not open the browser editor. Check your default browser.");
+      return;
+    }
+    let reply;
+    try {
+      reply = JSON.parse(result.stdout);
+    } catch {
+      throw new Error("No reply from the local annotation helper. Check the Preview installation.");
+    }
+    if (!reply?.ok || result.code !== 0)
+      throw new Error(clean(reply?.error, 220) || "The annotation action could not be completed.");
+    return reply;
+  } finally {
+    for (const path of created) {
+      try {
+        if (await exists(path)) await unlink(path);
+      } catch {
+        console.log("Preview could not clear an annotation launch file");
+      }
+    }
+  }
 }

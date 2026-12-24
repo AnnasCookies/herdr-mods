@@ -8,7 +8,9 @@ import {
 import { fmtSize } from "./artifacts.js";
 import { fileKey, removeItem, clearItems, staleEditIds } from "./review.js";
 import { resolveTarget } from "./route.js";
-import { annotatable, startAnnotations } from "./annotation-launch.js";
+import { annotatable } from "./annotation-launch.js";
+import { annotate } from "./annotation-native.js";
+import { annotationView } from "./annotation-ui.js";
 import { clampPage, htmlPinSelection } from "./render.js";
 import { prepareListing, parentPath, homeTarget, machineList } from "./browse.js";
 import { btn, renderActionBar, renderComposer, renderFeedbackTab } from "./ui-queue.js";
@@ -39,6 +41,7 @@ export const frame = {
   },
 
   keyDown(e, cx) {
+    if (this.annotations) return this.annotations.key(e,cx);
     if (this.composer || this.editing || e.modifiers?.control || e.modifiers?.platform || e.modifiers?.alt) return;
     if (this.view === "file") {
       const pdf = this.shown?.kind === "pdf";
@@ -263,8 +266,8 @@ export const frame = {
       .child(div().id("pv-title").flex_1().min_w(0).truncate().px(2).text_size(TEXT.title).font_medium().tooltip(path)
         .child(c.title || clean(nameOf(path))))
       .when(canAnnotate, (el) => el.child(btn(t, "pv-annotate",
-        this.openingAnnotations ? "Opening…" : "Click to annotate", (cx) => startAnnotations(this, cx),
-        { primary: true, disabled: this.openingAnnotations, tooltip: "Annotate a private copy in your local browser" })))
+        "Annotate", (cx) => annotate(this, cx),
+        { primary: true, tooltip: "Draw and comment here in Herdr" })))
       .when(canStep, (el) => el
         .child(iconButton(t, "pv-prev", `${ICON}/i-prev.svg`, "Previous ([)", (cx) => this.step(-1, cx), { disabled: this.trailAt <= 0 }))
         .child(iconButton(t, "pv-next", `${ICON}/i-next.svg`, "Next (])", (cx) => this.step(1, cx), { disabled: this.trailAt >= this.trail.length - 1 })))
@@ -417,7 +420,8 @@ export const frame = {
   render(cx) {
     const t = theme();
     // Follow `artifact-preview.current` (or legacy `.open`) whenever any copy or link.js updates it.
-    const asked = readSharedCurrent();
+    // A link in another copy must not replace a review that is being edited.
+    const asked = this.annotations ? null : readSharedCurrent();
     if (asked) {
       const askedKey = fileKey(asked.machine ?? null, asked.path ?? boardCachePath(asked.url));
       const askedAt = asked.at ?? 0;
@@ -430,12 +434,12 @@ export const frame = {
       }
     }
     // A switch of terminal redraws, and is acted on here rather than at the next tick.
-    if (!checking() && this.followFront(cx)) {
+    if (!this.annotations && !checking() && this.followFront(cx)) {
       this.refreshList(cx, false);
       this.refreshLinks(cx, false);
     }
 
-    const session = this.current ? this.effectiveSession(this.reviewStore()) : null;
+    const session = this.current && !this.annotations ? this.effectiveSession(this.reviewStore()) : null;
     return panel(t, "artifact-preview")
       .when(Boolean(this.keys), (el) => el.track_focus(this.keys).on_key_down((e, cx) => this.keyDown(e, cx)))
       .on_size_change((size, cx) => {
@@ -451,10 +455,11 @@ export const frame = {
       .on_drop((e, cx) => {
         const p = e.paths?.[0];
         if (!p) return;
+        if (this.annotations) { this.annotations.attachment(cx, "attach", p); return; }
         this.trail = [];
         this.trailAt = -1;
         this.open({ path: p, machine: null, from: focusedFrom() }, cx);
       })
-      .children(this.view === "file" && this.current ? this.renderFile(t, session) : this.renderList(t));
+      .children(this.annotations ? annotationView(this,t,this.annotations,cx) : this.view === "file" && this.current ? this.renderFile(t, session) : this.renderList(t));
   },
 };

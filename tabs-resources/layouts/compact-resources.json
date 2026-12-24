@@ -1,0 +1,92 @@
+{
+  "title": "Compact resources",
+  "id": "root",
+  "type": "column",
+  "options": {
+    "side_panel": {
+      "kind": "choice",
+      "label": "Side panel",
+      "description": "Whether one side panel follows you, or each space keeps its own view, open or closed.",
+      "default": "window",
+      "choices": [
+        {
+          "value": "window",
+          "label": "Same in every space"
+        },
+        {
+          "value": "space",
+          "label": "Per space"
+        }
+      ]
+    }
+  },
+  "children": [
+    {
+      "id": "tabs",
+      "type": "block",
+      "size": {
+        "px": 36
+      },
+      "content": {
+        "mod": "tabs-resources"
+      }
+    },
+    {
+      "id": "work",
+      "type": "row",
+      "children": [
+        {
+          "id": "main",
+          "type": "block",
+          "content": {
+            "tab": "active"
+          }
+        },
+        {
+          "id": "panel",
+          "type": "column",
+          "hidden": true,
+          "size": {
+            "px": 460
+          },
+          "children": [
+            {
+              "id": "panel-body",
+              "type": "stack",
+              "active": "resources",
+              "children": [
+                {
+                  "id": "files",
+                  "type": "block",
+                  "content": {
+                    "mod": "files",
+                    "props": {
+                      "bare": true
+                    }
+                  }
+                },
+                {
+                  "id": "changes",
+                  "type": "block",
+                  "content": {
+                    "mod": "changes",
+                    "props": {
+                      "bare": true
+                    }
+                  }
+                },
+                {
+                  "id": "resources",
+                  "type": "block",
+                  "content": {
+                    "mod": "resource-tree"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

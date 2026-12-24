@@ -5,6 +5,8 @@ import { join } from "node:path";
 // tree.js ships to herdr-app as plain JavaScript with no declarations, so the test types it loosely.
 // @ts-expect-error TS7016: no declaration file for a mod's own module
 import * as T from "../mods/agent-tree/tree.js";
+// @ts-expect-error TS7016: no declaration file for a mod's own module
+import * as M from "../mods/agent-tree/map.js";
 
 const {
   LOCAL_MACHINE,
@@ -508,37 +510,300 @@ describe("agent-tree, what the second read found", () => {
   });
 });
 
-describe("agent-tree mod packaging contract", () => {
-  test("the view imports nothing that runs a program, reaches a network or touches a file", () => {
-    const mainSrc = readFileSync(join(MOD_DIR, "main.js"), "utf8");
-    const fromHerdr = /import\s*\{([^}]*)\}\s*from\s*"herdr";/u.exec(mainSrc)?.[1] ?? "";
-    const names = fromHerdr.split(",").map((name) => name.trim()).filter(Boolean).sort();
-    expect(names).toEqual(["agents", "checking", "closeOverlay", "focused", "layout", "machines", "openOverlay", "panes", "props", "run", "spaces", "terminals", "theme", "window"]);
-    const modules = [...mainSrc.matchAll(/from\s+"([^"]+)"/gu)].map((found) => found[1]).sort();
-    expect(modules).toEqual(["./tree.js", "gpui-base", "gpui-kit", "herdr"]);
-    for (const src of [mainSrc, readFileSync(join(MOD_DIR, "tree.js"), "utf8")]) {
-      expect(src).not.toMatch(/\b(?:fetch|exec|hc|WebSocket|XMLHttpRequest|require|import)\s*\(/u);
+const {
+  SIZE, ZOOM, bounded, curve, doingOf, fitView, keepNear, layoutMap, mermaid, mix, neighbour, onView, passes, reveal,
+  sharedNames, sinceText, stableCompare, stateOf, zoomAbout,
+} = M as any;
+
+/** `count` crews of a lead, two members and two helpers each, then `lone` sessions on their own. */
+function estate(count: number, lone: number, status: (i: number) => string = () => "working") {
+  const terms: any[] = [];
+  let n = 0;
+  const add = (over: Record<string, unknown>) => {
+    n += 1;
+    terms.push(term({ address: `t${n}`, name: `a${n}`, status: status(n), created_ms: 1_700_000_000_000 + n, ...over }));
+    return `t${n}`;
+  };
+  for (let c = 0; c < count; c += 1) {
+    const lead = add({ labels: { "crew.run": `run-${c}`, "crew.role": "lead" } });
+    const one = add({ parent: lead });
+    add({ parent: lead });
+    const helper = add({ parent: one });
+    add({ parent: helper }); // the fourth level
+  }
+  for (let i = 0; i < lone; i += 1) add({});
+  return terms;
+}
+
+const overlaps = (cards: any[]) => {
+  const found: string[] = [];
+  for (let i = 0; i < cards.length; i += 1) {
+    for (let j = i + 1; j < cards.length; j += 1) {
+      const a = cards[i];
+      const b = cards[j];
+      if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) found.push(`${a.id}/${b.id}`);
+    }
+  }
+  return found;
+};
+const positions = (map: any) => Object.fromEntries(map.cards.map((c: any) => [c.id, [c.x, c.y]]));
+
+describe("agent map layout", () => {
+  test("lays out 1, 10 and 60 agents on four levels without overlaps, either way up", () => {
+    for (const [crews, lone] of [[0, 1], [1, 5], [8, 20]] as const) {
+      const forest = buildForest(estate(crews, lone), []);
+      for (const vertical of [false, true]) {
+        const map = layoutMap(forest, { vertical });
+        expect(map.cards).toHaveLength(crews * 5 + lone);
+        expect(overlaps(map.cards)).toEqual([]);
+        expect(map.edges).toHaveLength(crews * 4);
+        for (const card of map.cards) {
+          expect(card.x).toBeGreaterThanOrEqual(0);
+          expect(card.x + card.w).toBeLessThanOrEqual(map.w);
+          expect(card.y + card.h).toBeLessThanOrEqual(map.h);
+        }
+        // Frames do not overlap one another either, and each holds its own cards.
+        const frames = map.groups.filter((g: any) => !g.solo).map((g: any) => ({ ...g, id: g.key }));
+        expect(overlaps(frames)).toEqual([]);
+        for (const frame of frames) {
+          for (const card of map.cards.filter((c: any) => c.group === frame.key)) {
+            expect(card.x).toBeGreaterThanOrEqual(frame.x);
+            expect(card.x + card.w).toBeLessThanOrEqual(frame.x + frame.w);
+            expect(card.y + card.h).toBeLessThanOrEqual(frame.y + frame.h);
+          }
+        }
+      }
     }
   });
 
-  test("mod.json uses place:none, tree.js is pure, and main.js guards checking() with zero hc calls", () => {
-    const mod = JSON.parse(readFileSync(join(MOD_DIR, "mod.json"), "utf8"));
+  test("centres a parent on its children and sends each child one level further", () => {
+    const map = layoutMap(buildForest(estate(1, 0), []));
+    const at = (id: string) => map.cards.find((c: any) => c.id === id);
+    expect(at("t1").y).toBe((at("t2").y + at("t3").y) / 2);
+    expect(at("t2").x).toBe(at("t1").x + SIZE.card.w + SIZE.deeper);
+    expect([at("t1"), at("t2"), at("t4"), at("t5")].map((c) => c.depth)).toEqual([0, 1, 2, 3]);
+    const down = layoutMap(buildForest(estate(1, 0), []), { vertical: true });
+    const d = (id: string) => down.cards.find((c: any) => c.id === id);
+    expect(d("t1").x).toBe((d("t2").x + d("t3").x) / 2);
+    expect(d("t2").y).toBeGreaterThan(d("t1").y + d("t1").h);
+  });
+
+  test("a change of state moves nothing", () => {
+    const calm = layoutMap(buildForest(estate(5, 6, () => "idle"), []));
+    const busy = layoutMap(buildForest(estate(5, 6, (i) => (i % 3 ? "working" : "blocked")), []), { hint: calm.hint });
+    expect(positions(busy)).toEqual(positions(calm));
+    // And without the hint too: the order never reads a state or a time of change.
+    expect(positions(layoutMap(buildForest(estate(5, 6, (i) => (i % 2 ? "done" : "blocked")), [])))).toEqual(positions(calm));
+  });
+
+  test("a new agent leaves every other crew in its column", () => {
+    const terms = estate(6, 3);
+    const before = layoutMap(buildForest(terms, []));
+    const after = layoutMap(buildForest([...terms, term({ address: "t99", parent: "t1", status: "working", created_ms: 1_800_000_000_000 })], []), { hint: before.hint });
+    for (const frame of before.groups.filter((g: any) => !g.solo)) {
+      expect(after.groups.find((g: any) => g.key === frame.key).x).toBeGreaterThanOrEqual(0);
+      expect(after.hint[""].col[frame.key]).toBe(before.hint[""].col[frame.key]);
+    }
+    expect(overlaps(after.cards)).toEqual([]);
+  });
+
+  test("keeps lone sessions apart and compact, beneath the crews", () => {
+    const map = layoutMap(buildForest(estate(1, 4), []));
+    const crew = map.groups.find((g: any) => !g.solo);
+    const lone = map.cards.filter((c: any) => c.solo);
+    expect(lone).toHaveLength(4);
+    for (const card of lone) {
+      expect(card.h).toBe(SIZE.solo.h);
+      expect(card.y).toBeGreaterThan(crew.y + crew.h);
+    }
+    expect(crew.title).toBe("run-0");
+    expect(crew.count).toBe(5);
+  });
+
+  test("gives each machine its own band, this computer first, and says when one is not answering", () => {
+    const terms = [term({ address: "vps/t1", status: "working" }), term({ address: "t2", status: "blocked" })];
+    const forest = buildForest(terms, [], { machines: ["vps", "gone"] });
+    const map = layoutMap(forest, { machines: [{ name: "vps", layout: "ready" }, { name: "gone", layout: "unavailable" }] });
+    expect(map.bands.map((b: any) => [b.machine, b.state, b.empty])).toEqual([[null, null, false], ["vps", "ready", false], ["gone", "unavailable", true]]);
+    expect(map.bands[1].y).toBeGreaterThan(map.bands[0].y + map.bands[0].h);
+    expect(map.bands[2].y).toBeGreaterThan(map.bands[1].y + map.bands[1].h);
+  });
+
+  test("draws a parent loop, a missing parent and two agents with one name", () => {
+    const terms = [
+      term({ address: "t1", name: "same", parent: "t2" }),
+      term({ address: "t2", name: "same", parent: "t1" }),
+      term({ address: "t3", name: "lost", parent: "t77" }),
+    ];
+    const map = layoutMap(buildForest(terms, []));
+    expect(map.cards.map((c: any) => c.id).sort()).toEqual(["t1", "t2", "t3"]);
+    expect(overlaps(map.cards)).toEqual([]);
+    expect([...sharedNames(map.cards)]).toEqual(["same"]);
+    expect(layoutMap(buildForest([], [])).cards).toEqual([]);
+  });
+
+  test("orders by start, then by address read as numbers", () => {
+    expect([{ id: "t10", created: null }, { id: "t9", created: null }, { id: "t11", created: 1 }].sort(stableCompare).map((n) => n.id)).toEqual(["t11", "t9", "t10"]);
+  });
+});
+
+describe("agent map view", () => {
+  const map = layoutMap(buildForest(estate(8, 12), []));
+
+  test("fit never shrinks past readable, and centres what is small", () => {
+    expect(fitView(map, 400, 300).zoom).toBe(ZOOM.fitMin);
+    const one = layoutMap(buildForest([term()], []));
+    const view = fitView(one, 1100, 640);
+    expect(view.zoom).toBe(ZOOM.fitMax);
+    expect(view.x).toBeCloseTo((1100 - one.w * view.zoom) / 2);
+  });
+
+  test("zoom keeps the point under the pointer and stays in bounds", () => {
+    const view = { zoom: 1, x: 10, y: 20 };
+    const zoomed = zoomAbout(view, 300, 200, 1.5);
+    expect((300 - zoomed.x) / zoomed.zoom).toBeCloseTo((300 - view.x) / view.zoom);
+    expect(zoomAbout(view, 0, 0, 100).zoom).toBe(ZOOM.max);
+    expect(zoomAbout(view, 0, 0, 0.001).zoom).toBe(ZOOM.min);
+  });
+
+  test("reveal moves only as far as it must, and a lost view is brought back", () => {
+    const view = { zoom: 1, x: 0, y: 0 };
+    expect(reveal(view, { x: 100, y: 100, w: 50, h: 50 }, 800, 600)).toEqual(view);
+    const moved = reveal(view, { x: 2000, y: 100, w: 50, h: 50 }, 800, 600);
+    expect(onView({ x: 2000, y: 100, w: 50, h: 50 }, moved, 800, 600)).toBe(true);
+    expect(moved.y).toBe(0);
+    const lost = keepNear({ zoom: 1, x: -99999, y: 99999 }, map, 800, 600);
+    expect(map.cards.some((c: any) => onView(c, lost, 800, 600) || lost.x + map.w >= 80)).toBe(true);
+  });
+
+  test("arrows walk the tree and then the picture", () => {
+    expect(neighbour(map, null, "down")).toBeTruthy();
+    expect(neighbour(map, "t1", "right")).toBe("t2");
+    expect(neighbour(map, "t2", "left")).toBe("t1");
+    expect(neighbour(map, "t2", "down")).toBe("t3");
+    expect(neighbour(layoutMap(buildForest(estate(1, 0), [])), "t1", "left")).toBeNull();
+    const down = layoutMap(buildForest(estate(1, 0), []), { vertical: true });
+    expect(neighbour(down, "t1", "down")).toBe("t2");
+    expect(neighbour(down, "t2", "up")).toBe("t1");
+  });
+
+  test("filters by state, machine, crew and words", () => {
+    const card = map.cards.find((c: any) => c.id === "t2");
+    expect(passes(card, {})).toBe(true);
+    expect(passes(card, { state: "working" })).toBe(true);
+    expect(passes(card, { state: "blocked" })).toBe(false);
+    expect(passes(card, { machine: null })).toBe(true);
+    expect(passes(card, { machine: "vps" })).toBe(false);
+    expect(passes(card, { group: card.group })).toBe(true);
+    expect(passes(card, { group: "t999" })).toBe(false);
+    expect(passes(card, { query: "A2" })).toBe(true);
+    expect(passes(card, { query: "zzz" })).toBe(false);
+  });
+
+  test("an edge curve leaves the parent's side and arrives at the child's", () => {
+    const from = { x: 0, y: 0, w: 100, h: 40 };
+    const to = { x: 150, y: 80, w: 100, h: 40 };
+    expect(curve(from, to, false)).toEqual([100, 20, 125, 20, 125, 100, 150, 100]);
+    expect(curve(from, to, true)).toEqual([50, 40, 50, 60, 200, 60, 200, 80]);
+  });
+});
+
+describe("agent map words", () => {
+  test("says what an agent is doing and for how long, without repeating its name", () => {
+    const node = { id: "t1", name: "codex", title: "\u2733 Token bucket", cwd: "/w/api", status: "working", statusSince: 0, created: 0 };
+    expect(doingOf(node)).toBe("Token bucket");
+    expect(doingOf({ ...node, title: "codex" })).toBe("in api");
+    expect(sinceText(node, 5 * 60000)).toBe("working 5m");
+    expect(sinceText({ ...node, statusSince: null }, 120000)).toBe("started 2m ago");
+    expect(sinceText({ status: null }, 0)).toBe("");
+    expect(stateOf({ status: "error" })).toBe("blocked");
+    expect(stateOf({ status: "odd" })).toBe("none");
+  });
+
+  test("a role badge that repeats the name is redundant", () => {
+    expect(T.redundantRole("reviewer", "reviewer")).toBe(true);
+    expect(T.redundantRole("helper-docs", "helper")).toBe(true);
+    expect(T.redundantRole("impl-limits", "implementer")).toBe(true);
+    expect(T.redundantRole("sam", "reviewer")).toBe(false);
+    expect(T.redundantRole("docs-1", "helper")).toBe(false);
+  });
+
+  test("bounds untrusted text and keeps control characters out", () => {
+    expect(bounded("a\u0007b\nc")).toBe("a b c");
+    expect(bounded("x".repeat(500)).length).toBe(60);
+    expect(mix("#000000", "#ffffffff", 0.5)).toBe("#808080");
+  });
+
+  test("copies as Mermaid with a hostile name unable to leave its label", () => {
+    const terms = [
+      term({ address: "t1", name: 'x"] --> y["<img>`\n```\n## @all |{}', status: "blocked", labels: { "crew.run": "r\"end" } }),
+      term({ address: "t2", parent: "t1", name: "b" }),
+      term({ address: "vps/t3", name: "c" }),
+    ];
+    const out = mermaid(layoutMap(buildForest(terms, []), { machines: [{ name: "vps", layout: "ready" }] }));
+    const lines = out.trim().split("\n");
+    expect(lines[0]).toBe("```mermaid");
+    expect(lines[1]).toBe("flowchart LR");
+    expect(lines.at(-1)).toBe("```");
+    expect(out.match(/```/gu)).toHaveLength(2);
+    // Each node is one line whose label holds no quote, bracket opener, tag or backtick of its own.
+    for (const line of lines.filter((l: string) => /^\s*a\d+\["/u.test(l))) {
+      const label = /\["(.*)"\]/u.exec(line)![1]!.replaceAll("<br/>", "");
+      expect(label).not.toMatch(/["<>`|{}]/u);
+    }
+    expect(out).toContain(":::blocked");
+    expect(out).toContain('["this computer"]');
+    expect(out).toContain('["vps"]');
+    expect(out).toContain("a1 --> a0");
+  });
+
+  test("a blank crew or agent name still copies as a diagram Mermaid accepts", () => {
+    const terms = [
+      term({ address: "t1", name: "   ", labels: { "crew.run": "   ", "crew.role": "lead" } }),
+      term({ address: "t2", parent: "t1", name: "\t", program: { ...agentProg, name: " " } }),
+    ];
+    const out = mermaid(layoutMap(buildForest(terms, [])));
+    expect(out).toContain('["unnamed"]');
+    // Mermaid rejects the whole diagram over one empty label.
+    expect(out).not.toMatch(/\["\s*(?:<br\/>[^"]*)?"\]/u);
+  });
+});
+
+describe("agent-tree mod packaging contract", () => {
+  const source = (name: string) => readFileSync(join(MOD_DIR, name), "utf8");
+  const views = ["main.js", "mapview.js", "data.js"];
+  const all = [...views, "tree.js", "map.js"];
+
+  test("the views import nothing that runs a program, reaches a network or touches a file", () => {
+    const names = new Set<string>();
+    for (const file of views) {
+      for (const found of source(file).matchAll(/import\s*\{([^}]*)\}\s*from\s*"herdr";/gu)) {
+        for (const name of found[1]!.split(",")) if (name.trim()) names.add(name.trim());
+      }
+    }
+    // One string, because the export refuses the quoted word on its own as a path it cannot rewrite.
+    expect([...names].sort()).toEqual("agents checking closeOverlay focused machines openOverlay props run setShared settings shared spaces terminals theme".split(" "));
+    for (const file of all) {
+      for (const found of source(file).matchAll(/from\s+"([^"]+)"/gu)) {
+        expect(["./data.js", "./kit.js", "./map.js", "./mapview.js", "./tree.js", "gpui-base", "gpui-kit", "herdr"]).toContain(found[1]!);
+      }
+      expect(source(file)).not.toMatch(/\b(?:fetch|exec|hc|WebSocket|XMLHttpRequest|require|import)\s*\(/u);
+    }
+  });
+
+  test("mod.json opens the map, the models are pure, and main.js guards checking()", () => {
+    const mod = JSON.parse(source("mod.json"));
     expect(mod.place).toBe("none");
-    expect(mod.overlay).toMatchObject({ kind: "window", key: "agent-tree" });
+    // No width or height: the window takes its size from what the mod draws, so it can be resized.
+    expect(mod.overlay).toEqual({ kind: "window", key: "agent-map" });
     // With place:none, the palette entry is the one way to open it that needs no layout or key.
-    expect(mod.palette).toEqual([expect.objectContaining({ title: "Agent tree", command: "mod.open", args: { name: "agent-tree" } })]);
+    expect(mod.palette).toEqual([expect.objectContaining({ title: "Agent map", command: "mod.open", args: { name: "agent-tree" } })]);
 
-    const treeSrc = readFileSync(join(MOD_DIR, "tree.js"), "utf8");
-    expect(treeSrc).not.toMatch(/^\s*import\b.*\bfrom\s+["'](herdr|gpui)/m);
+    for (const file of ["tree.js", "map.js"]) expect(source(file)).not.toMatch(/^\s*import\b.*\bfrom\s+["'](herdr|gpui)/m);
+    expect(source("main.js")).toContain("if (checking()) return;");
 
-    const mainSrc = readFileSync(join(MOD_DIR, "main.js"), "utf8");
-    expect(mainSrc).toContain("if (checking()) return;");
-    expect(mainSrc).toContain("openOverlay");
-    expect(mainSrc).not.toMatch(/\bhc\s*\(/);
-    expect(mainSrc).not.toMatch(/\bhc\b.*from\s+["']herdr["']/);
-
-    for (const icon of ["panel.svg", "lead.svg", "crew.svg"]) {
-      expect(readFileSync(join(MOD_DIR, icon), "utf8")).toContain("<svg");
+    for (const icon of ["panel", "lead", "crew", "map", "fit", "copy", "turn", "fold", "unfold", "grip", "pop-out"]) {
+      expect(source(`${icon}.svg`)).toContain("<svg");
     }
   });
 });

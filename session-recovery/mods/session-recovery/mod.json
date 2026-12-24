@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Session recovery",
+  "overlay": { "kind": "window", "key": "session-recovery", "width": 620, "height": 660 },
+  "palette": [
+    {
+      "title": "Session recovery",
+      "command": "mod.open",
+      "args": { "name": "session-recovery" },
+      "words": "recovery reboot resume compare snapshot agent terminal"
+    }
+  ]
+}

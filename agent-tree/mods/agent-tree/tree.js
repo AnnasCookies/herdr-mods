@@ -202,6 +202,11 @@ export function buildForest(terms = [], agents = [], opts = {}) {
       pinned: Boolean(ag?.pinned || labels["herdr.pinned"]),
       focused: Boolean(ag?.focused),
       since: ag?.since ?? term.since ?? term.created_ms ?? null,
+      // `since` falls back to the start; these two keep "started" and "in this state" apart.
+      created: typeof term.created_ms === "number" ? term.created_ms : null,
+      statusSince: typeof ag?.since === "number" ? ag.since : typeof term.status_ms === "number" ? term.status_ms : null,
+      cwd: term.foreground?.cwd ?? term.cwd ?? null,
+      labels: { ...labels },
       parentRecorded,
       parentId: null,
       children: [],
@@ -268,6 +273,10 @@ export function buildForest(terms = [], agents = [], opts = {}) {
         pinned: false,
         focused: false,
         since: null,
+        created: null,
+        statusSince: null,
+        cwd: null,
+        labels: {},
         parentRecorded: null,
         parentId: null,
         children: [],
@@ -533,6 +542,16 @@ export function displayNameOf(node) {
   if (!node) return "";
   if (node.kind === "crew") return `crew ${node.name}`;
   return node.name || node.program?.name || node.role || node.id;
+}
+
+/**
+ * Whether a role badge would only repeat the name: "reviewer" the reviewer, "helper-docs" the
+ * helper, "impl-limits" the implementer.
+ */
+export function redundantRole(name, role) {
+  if (!name || !role) return false;
+  const r = String(role).toLowerCase();
+  return String(name).toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.length >= 4 && (r.startsWith(word) || word.startsWith(r)));
 }
 
 /** Every expandable (non-leaf) node id in the forest, for expand/collapse all. */

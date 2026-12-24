@@ -16,7 +16,7 @@ import {
 import { basename, dirname, extname, isAbsolute, join, resolve } from "node:path";
 
 const MiB = 1024 * 1024;
-const MAX_STATE = 32 * MiB;
+export const MAX_STATE = 32 * MiB;
 const IDLE = 30 * 60 * 1000;
 const STATIC = new Map([
   ["/", "annotation.html"],
@@ -52,7 +52,7 @@ const reply = (body, status = 200) => Response.json(body, { status, headers: HEA
 const fail = (status, error) => reply({ error }, status);
 const bytes = (body, type) => new Response(body, { headers: { ...HEADERS, "Content-Type": type } });
 
-function limitedRead(path, max) {
+export function limitedRead(path, max) {
   if (!isAbsolute(path)) throw new Error("Expected an absolute path");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
@@ -66,7 +66,7 @@ function limitedRead(path, max) {
   }
 }
 
-function privateDirectory(dir) {
+export function privateDirectory(dir) {
   if (!isAbsolute(dir)) throw new Error("Expected a private directory");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
@@ -95,18 +95,32 @@ function readSaved(file) {
   }
 }
 
-function save(file, data) {
-  const temp = `${file}.${crypto.randomUUID()}.part`;
-  writeFileSync(temp, data, { mode: 0o600, flag: "wx" });
+// Both editors write from different processes. One exclusive staging file serialises the
+// revision check and atomic rename. A competing writer must reload, never overwrite.
+export function saveReview(file, previous, data) {
+  privateDirectory(dirname(file));
+  const temp = `${file}.part`;
+  let fd;
   try {
-    renameSync(temp, file);
+    fd = openSync(temp, "wx", 0o600);
   } catch (error) {
-    unlinkSync(temp);
+    if (error.code === "EEXIST") return false;
     throw error;
+  }
+  let published = false;
+  try {
+    if (readSaved(file) !== previous) return false;
+    writeFileSync(fd, data);
+    renameSync(temp, file);
+    published = true;
+    return true;
+  } finally {
+    closeSync(fd);
+    if (!published) unlinkSync(temp);
   }
 }
 
-async function pdfPage(pdf, page) {
+export async function pdfPage(pdf, page) {
   const cmd = Bun.which("pdftoppm")
     ? ["pdftoppm", "-singlefile", "-f", String(page), "-l", String(page), "-scale-to", "2000", "-png", "-"]
     : [
@@ -138,8 +152,9 @@ async function pdfPage(pdf, page) {
   return Buffer.concat(parts, total);
 }
 
-export async function createAnnotationServer(descriptor, options = {}) {
-  const { kind, name, title, page, pages, width, asset, picture, directory, agents = [] } = descriptor;
+// Native commands and the optional browser use the same content-bound save record.
+export async function openReview(descriptor, options = {}) {
+  const { kind, page, pages, asset, directory, agents = [] } = descriptor;
   const textual = ["text", "markdown", "html"].includes(kind);
   if (
     (!textual && !["pdf", "image", "svg"].includes(kind)) ||
@@ -156,6 +171,19 @@ export async function createAnnotationServer(descriptor, options = {}) {
   const { validateState, importNotes } = await import("./annotation-model.js");
   const validate = options.validate ?? validateState;
   const source = limitedRead(asset, (kind === "pdf" ? 128 : textual ? 8 : 25) * MiB);
+  const file = savedFile(descriptor, source);
+  const previous = readSaved(file);
+  const initial = validate(descriptor.initial, pages);
+  const restored = previous === null ? initial : validate(JSON.parse(previous), pages);
+  const state = importNotes(restored, initial);
+  return { file, previous, state, validate, source, textual };
+}
+
+export async function createAnnotationServer(descriptor, options = {}) {
+  const { kind, name, title, page, pages, width, asset, picture, agents = [] } = descriptor;
+  const review = await openReview(descriptor, options);
+  const { file, source, textual, validate } = review;
+  let { previous, state } = review;
   const image = kind === "html" && picture ? limitedRead(picture, 32 * MiB) : textual ? null : source;
   const imageType =
     kind === "html"
@@ -163,11 +191,6 @@ export async function createAnnotationServer(descriptor, options = {}) {
       : kind === "svg"
         ? "image/svg+xml"
         : (TYPES[extname(name).toLowerCase()] ?? TYPES[extname(asset).toLowerCase()]);
-  const file = savedFile(descriptor, source);
-  let previous = readSaved(file);
-  const initial = validate(descriptor.initial, pages);
-  const restored = previous === null ? initial : validate(JSON.parse(previous), pages);
-  let state = importNotes(restored, initial);
   const token = randomBytes(32).toString("hex");
   const bearer = Buffer.from(`Bearer ${token}`);
   let sending = false;
@@ -260,10 +283,8 @@ export async function createAnnotationServer(descriptor, options = {}) {
       if (Buffer.byteLength(data) > MAX_STATE) return fail(413, "Annotations exceed 32 MiB.");
       if (path === "/api/save") {
         try {
-          privateDirectory(directory);
-          if (readSaved(file) !== previous)
+          if (!saveReview(file, previous, data))
             return fail(409, "Another editor saved changes. Save a copy before reopening.");
-          save(file, data);
           previous = data;
           state = next;
           return reply({ saved: true });
@@ -318,7 +339,7 @@ async function launch(path) {
   }
 }
 
-async function serve(path) {
+export function readLaunch(path) {
   if (!isAbsolute(path) || !/^launch-[0-9a-f]{24}\.json$/.test(basename(path))) throw new Error("Invalid request");
   const d = JSON.parse(limitedRead(path, MAX_STATE + MiB).toString("utf8"));
   if (dirname(path) !== resolve(d.directory)) throw new Error("Unexpected folder");
@@ -328,6 +349,11 @@ async function serve(path) {
   ) {
     throw new Error("Unexpected staged asset");
   }
+  return d;
+}
+
+async function serve(path) {
+  const d = readLaunch(path);
   let editor;
   try {
     editor = await createAnnotationServer(d);

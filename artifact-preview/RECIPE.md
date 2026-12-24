@@ -17,29 +17,36 @@ Opening a file replaces the list with a back button, title, path, size and viewe
 - **Follow** starts off. When enabled, it opens newly recorded links matched to the terminal or folder unless you have a comment or edit open. A notice lets you open other arrivals.
 - HTML opens as a screenshot at 1280 px. Switch to 900 px to check a narrower page. Use **Open in browser** on a local page for interaction. **Load web assets** allows network requests for the current page.
 
-### Click to annotate
+### Annotate inside Herdr
 
-Open a file and choose **Click to annotate** in the Preview header. A private editor opens in your default browser on the computer running Herdr. The original stays untouched. Install Bun and a recent desktop browser on that computer. On Linux the opener is `xdg-open`. PDF pages also need Poppler or Ghostscript.
+Choose **Annotate** in the file header. The drawing tools replace the normal Preview controls in the same pane or window. On a wide display the note list sits on the right. In a narrow side panel **Notes** switches between the page and the list.
 
-![Annotation tools and the right-hand list](editor.png)
+![Native annotation tools in Herdr](native.png)
 
-| Tool | Gesture |
+| Tool | What to do |
 | --- | --- |
-| Pin (**P**) | Click to add a numbered note or drag to highlight a region |
-| Area (**R**) | Drag a coloured rectangle. Hold Shift for a square |
-| Arrow (**A**) or pen (**D**) | Drag towards the target or draw freehand |
-| Text (**T**) | Click or drag a text box. Enter text on the right and adjust type, size, weight, italics, underline, colour or alignment |
-| Select (**V**) | Drag a mark to move it. Drag the lower-right corner of a selected rectangle or text box to resize it. Arrow keys nudge, Shift moves faster |
-| Hand (**H**) | Drag to pan, Ctrl or Cmd with the wheel to zoom, **F** to fit the width |
-| Edit text (**E**, HTML) | Click into an element, change the text, use the formatting controls, then press Enter. Escape cancels typing |
+| Pin (**P**) | Click to add a numbered comment or drag to highlight a region |
+| Area (**R**) | Drag a rectangle in either direction. Hold Shift for a square |
+| Arrow (**A**) or pen (**D**) | Drag towards the target or draw freehand. Choose a colour and line width |
+| Text (**T**) | Click or drag a box. Type in the note field. Change the font, size, weight, italics, underline, alignment or ink colour in the toolbar |
+| Select (**V**) | Drag a mark to move it. Drag the lower-right handle to resize a box. Arrow keys nudge and Shift moves faster |
+| Pan (**H**) | Drag to move around the page. Scroll vertically or Shift-scroll horizontally. Use **Fit** (**F**), **Width**, the zoom buttons or click the percentage for actual size |
 
-Use the panel button at the top right to show or hide the list. Select a note to return to its page. Paste an image with Ctrl or Cmd + V, or choose **Add image**. Each mark can hold five screenshots. Duplicate, resolve, reopen or delete a mark from the list. Use Undo and Redo for changes. The editor imports queued Preview comments as a starting point, including pins across PDF pages and HTML pins for the current width. The original feedback queue is separate.
+Click a note to return to its position and PDF page. Open or hide the list with **Notes**. Choose **New file note** for a comment about the whole file. Use **Done** or Ctrl+Enter to finish typing. The note controls also let you duplicate, resolve, reopen and delete marks. Use the undo and redo buttons, or Ctrl+Z and Ctrl+Y with focus on the canvas.
 
-HTML has two views when a screenshot is available. **HTML** is a static, editable copy with scripts, links, external assets and active content disabled. **Snapshot** shows the rendered picture, useful for dynamic pages. Each view has its own coordinates. Text and Markdown use the source text. Positions are fractions of page size, so check alignment after text edits that change page layout.
+Paste screenshots into the note field, choose **Paste screenshot**, attach a file or drop a picture on the editor. Click a thumbnail to inspect it. Each note can hold five pictures. The editor imports queued comments without clearing the original feedback queue. While annotating, incoming links wait until you leave the review.
 
-- **Save** or Ctrl or Cmd + S keeps an editable review in the app’s local `data/artifact-preview/annotations/` folder. Reopen the same document and width to continue. A change to the source bytes opens a separate review. Saving refuses a stale second window.
-- **Save a copy** downloads an offline annotated HTML file with notes and screenshots, or opens the print dialogue for a PDF. Pictures, snapshots and individual PDF pages can be flattened to PNG. **Edited HTML** exports the static text and formatting changes alone. A copy can include original content, including hidden text. Highlighting does not redact it.
-- **Send to agent** displays the file reference and asks you to pick a live recipient and confirm. It shares open notes with their positions and screenshots, and the full before and after text of each edited run, even for formatting-only changes. Resolved marks and the original document are excluded. Review sensitive content before sending. The editor checks the recipient again, never substitutes another agent, and does not retry an uncertain send.
+- **Save** (Ctrl+S) stores a private editable review for this document and width. Open the same file again to continue. The original stays untouched. The back button asks before discarding changes. Save before closing a window or reloading a mod.
+- **Save a copy** creates an offline HTML file in Downloads or a local folder you choose. It includes the visible pages, all notes, pasted images and text changes, including resolved notes. A name already in use gets a numbered alternative. A highlight does not redact what lies beneath it.
+- **Send to agent** displays the file reference and asks you to select a live recipient and confirm. It shares the reference, open marks and screenshots, and the full before and after text of each edited HTML run, even for formatting-only changes. Resolved notes and the original file are excluded. The editor checks the recipient again and never substitutes a different agent.
+
+### Optional browser editor
+
+Choose **Browser editor** only when you want a separate browser window. If the review has unsaved changes, choose **Save and open** to carry them over. Save there, then select **Reload** in Herdr. Both editors use the same review. A stale window cannot overwrite a newer save.
+
+![Browser editor with direct HTML formatting](editor.png)
+
+For inline changes to the underlying HTML, switch to **HTML**, choose **Edit text** (**E**) and click an element. Press Enter to apply or Escape to cancel. This static copy omits scripts, navigation, remote assets and active content. **Snapshot** shows the rendered page and shares positions with Herdr. The two views can differ. HTML-view notes and text changes appear separately in Herdr’s list and exported copy. Use the browser for a PNG of the current picture or PDF page, an edited HTML document or print to PDF.
 
 ## Built from
 
@@ -53,7 +60,10 @@ The main view is a vertical stack of header, controls, scrollable body and feedb
 - PDF rendering uses Poppler (`pdfinfo` and `pdftoppm`) or Ghostscript. Visual HTML uses a local headless Chromium browser with a temporary profile. Opening externally uses the system opener. The preview cache, including rendered pages and copies of remote files, lives under `data/artifact-preview/` in the Herdr app home. Shared state under `artifact-preview.*` keeps paths, recent selections, drafts, comments, sending history and switches.
 - Sending feedback writes a JSON file under `herdr-review/<agent>/` in the receiving machine's state folder and calls `hc send` with a summary and the file path. The agent may be on another machine. Verify the target and contents before sending.
 
-- `annotation-launch.js` stages only the selected document and limited recipient metadata in an owner-only folder. `annotation-server.js` runs under Bun and serves the editor on a random port on 127.0.0.1. Each opening needs its own temporary key. Do not share the launch URL. **End session** closes the service. It also expires after 30 minutes without activity. Save before refreshing or closing.
+- **Annotate** requires Bun on the computer running Herdr. Use Bun 1.4.5 or newer for JPEG and WebP attachment conversion. Herdr draws the page and all marks with native GPUI controls. Text and Markdown use a plain source view drawn by local headless Chromium. HTML uses the current Preview screenshot. No browser window or local server is needed for the native controls.
+- The native editor reads clipboard images only on paste. Linux uses `wl-paste` on Wayland or `xclip` on X11. macOS can use `pngpaste`. Without a clipboard helper the file picker and dropping a PNG still work. Pasted images are cached in an owner-only folder under `data/artifact-preview/annotations/attachments/`. Local cached copies can outlive notes.
+- `annotation-bridge.js` reads the same content-bound review as the browser helper. Native **Save a copy** supports up to 100 PDF pages and 140 MiB of output. The destination must support hard links. SVG copies use `rsvg-convert`. Long text that cannot fit the native rendering limit can still take file notes or open in the browser.
+- `annotation-launch.js` stages only the selected document and limited recipient metadata in an owner-only folder. Only the optional browser editor starts a service. `annotation-server.js` runs under Bun and serves the editor on a random port on 127.0.0.1. Each opening needs its own temporary key. Do not share the launch URL. **End session** closes the service. It also expires after 30 minutes without activity. Save before refreshing or closing.
 - `annotation-client.js` draws the marks, `annotation-document.js` prepares the sandboxed text view and `annotation-export.js` creates copies. The editor re-encodes pasted images as PNGs. Anything visible in those pixels remains visible. The editor accepts up to 200 marks and 200 text edits, up to 24 MiB of encoded screenshots and 32 MiB of total review data. The local PDF limit in the editor is 128 MiB.
 - A confirmed annotation send uses `hc get` for identity checks, `hc exec` with standard input for private files and `hc send` for a short reference. The receiving machine needs a Unix shell, `base64` and `wc`. Its `~/.local/state/herdr-review/annotations-…/` folder contains `feedback.json` and attachments. A failed transfer may leave partial files there. The separate native feedback queue stores drafts in Herdr shared state, which other local mods can read.
 
@@ -92,6 +102,9 @@ The board client uses `curl` to read `GET /api/list` and fetch files under `/fil
 - The shell commands require a Unix-like system. Local browsing and visual rendering are unavailable on Windows.
 
 ## Done when
+
+- Open **Annotate**, add an area and a coloured text box, paste a screenshot, save and reopen. The marks and image remain, without any browser launch. Selecting a note on a different PDF page returns to that page.
+- Open the browser editor explicitly. After saving there, reload the native editor to see the same annotations.
 
 - In an empty Herdr setup, the mod check passes and the window opens on Recent with no board or push controls.
 - Browse opens a local Markdown file without a hook. Editing and queueing a change leaves its contents on disk unchanged.

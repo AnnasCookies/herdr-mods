@@ -53,7 +53,7 @@ export const feeds = {
 
   /** The one timer. Nothing is asked of any machine while this copy is not being looked at. */
   tick(cx) {
-    if (checking() || !onScreen(NAME)) { this.wasShown = false; return; }
+    if (this.annotations || checking() || !onScreen(NAME)) { this.wasShown = false; return; }
     const back = !this.wasShown;
     this.wasShown = true;
     this.followFront(cx);
@@ -154,7 +154,7 @@ export const feeds = {
     const newest = found.arrivals[0];
     const mine = this.matched.scope === "terminal" || this.matched.scope === "folder";
     // Unsaved words are never thrown away for a new file, follow or not.
-    const busy = Boolean(this.composer || this.editing);
+    const busy = Boolean(this.annotations || this.composer || this.editing);
     if (mine && !busy && shared(`${NAME}.follow`) === true) {
       this.openLink(newest, cx);
     } else {

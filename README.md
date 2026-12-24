@@ -10,7 +10,7 @@ Five panels and two tab bars for the [Herdr desktop app](https://herdr.dev). Cho
 | --- | --- | --- |
 | [Agent tree and map](agent-tree/RECIPE.md) | Follow a lead and its helpers, jump to the next blocked agent or copy a Mermaid diagram | Herdr |
 | [Resources](resource-tree/RECIPE.md) | Find the process using CPU or memory and jump to its terminal | Linux or macOS process tools |
-| [Preview](artifact-preview/RECIPE.md) | Annotate images, PDFs, HTML and text. Edit HTML typography, export a copy or send feedback | Unix shell. Bun and a browser for annotations, Chromium for HTML screenshots and Poppler or Ghostscript for PDF |
+| [Preview](artifact-preview/RECIPE.md) | Annotate inside Herdr, save a copy or send feedback. Open the optional browser editor for inline HTML changes | Unix shell and Bun. Chromium for HTML or text snapshots, Poppler or Ghostscript for PDF |
 | [Usage](usage-view/RECIPE.md) | Compare quota windows and see which subscription may run out first | Quota snapshots. Includes a sample and an optional Claude Code status line |
 | [Session recovery](session-recovery/RECIPE.md) | Save a list of agent terminals and compare it after a restart | Herdr. Recovery of a conversation stays with its agent |
 
@@ -20,7 +20,7 @@ Five panels and two tab bars for the [Herdr desktop app](https://herdr.dev). Cho
 | [Usage](usage-view/RECIPE.md) | [Session recovery](session-recovery/RECIPE.md) |
 | ![Provider limits](usage-view/preview.png) | ![Comparing agent terminals after a restart](session-recovery/preview.png) |
 
-[![The annotation editor with a highlighted paragraph, drawing tools and comments](artifact-preview/editor.png)](artifact-preview/RECIPE.md#click-to-annotate)
+[![The annotation editor with a highlighted paragraph, drawing tools and comments](artifact-preview/native.png)](artifact-preview/RECIPE.md#annotate-inside-herdr)
 
 ## Install one panel
 
@@ -59,7 +59,7 @@ Each example has its own layout name. Switch back to your usual layout at any ti
 | --- | --- | --- |
 | Agent tree | Herdr’s agent and terminal lists, including titles, labels and folder names. Uses pane focus, peek and optional clipboard copy | Folds, filters and map view settings |
 | Resources | Runs shell process and system tools locally and on connected machines while shown. Can signal an eligible process after confirmation | Sorting, filters and summary preferences |
-| Preview | Reads files on the selected machine, runs renderers, can send feedback to a selected terminal and can open files externally. HTML runs scripts. Web assets start blocked. The board starts disabled. Click to annotate opens a temporary loopback service. Only a confirmed send shares editor feedback | Preview cache, paths, drafts, comments, review history and explicitly saved annotations |
+| Preview | Reads files on the selected machine, runs renderers, can send feedback to a selected terminal and can open files externally. HTML runs scripts. Web assets start blocked. The board starts disabled. Pasting uses a local clipboard helper. Only the optional browser editor starts a temporary loopback service. Only a confirmed send shares editor feedback | Preview cache, paths, drafts, comments, review history and explicitly saved annotations |
 | Usage | Runs a shell reader for quota snapshots. Other machines are opt-in. The optional status line reads JSON on standard input and saves only Claude quota fields | Last local figures, preferences and an attention mark |
 | Session recovery | Reads Herdr terminal metadata. Offers pane focus, peek and copying a fixed picker command. No automatic resume | A confirmed list of addresses, agent kinds and creation times in Herdr shared state |
 | Both tab bars | Use Herdr’s tab, window and layout commands. Opening a panel also gives that panel the access above | Per-space panel choices and, for sheet tabs, sidebar settings |

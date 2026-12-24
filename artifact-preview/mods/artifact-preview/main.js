@@ -75,6 +75,7 @@ export default class Preview extends View {
     this.pdfWant = null;
     this.htmlBusy = false;
     this.htmlWant = null;
+    this.annotations = null;
     this.editing = false;         // Source Edit mode
     this.editBaseHash = null;     // sha1 of source the current edit draft started from
     this.draftStale = false;      // true when reloaded file differs from editBaseHash
@@ -169,6 +170,7 @@ export default class Preview extends View {
 
   /** Opens one file. `publish`: writes `artifact-preview.current` so other copies stay in sync. */
   open(target, cx, known = null, quiet = false, publish = true) {
+    if (this.annotations) return;
     if (target.url && !isBoardUrl(target.url, boards())) return;
     if (this.editing) this.persistDraftOnLeave();
     const seq = ++this.seq;
@@ -1109,6 +1111,7 @@ export default class Preview extends View {
   }
 
   close() {
+    this.annotations?.dispose();
     if (this.editing) this.persistDraftOnLeave();
     this.closeComposerState();
     this.releaseEditors();

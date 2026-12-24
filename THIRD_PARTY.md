@@ -14,4 +14,4 @@ Herdr draws its own program icons and shipped controls from the installed applic
 
 The bundled line icons include designs based on [Lucide and Feather](https://lucide.dev/license). See [the ISC and MIT notices](LICENSES/Lucide.txt). Copies of the notices accompany each installable folder.
 
-The toolbar symbols in `artifact-preview/mods/artifact-preview/annotation.html` come from the Lucide 1.88.0 icon data. The line geometry is unchanged.
+The toolbar symbols in `artifact-preview/mods/artifact-preview/annotation.html` come from the Lucide 1.88.0 icon data. The native toolbar uses the same geometry in the separate `an-*.svg` icons. The line geometry is unchanged.

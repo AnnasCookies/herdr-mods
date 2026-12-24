@@ -12,9 +12,11 @@ import {
 import { AUTO_REMOTE, COLLECT_SCRIPT, GEMINI_HINT, PROBES, PROBE_TIP, REFRESH_TIP, SETUP_HINT, readSources } from "./sources.js";
 
 const NAME = "usage-view";
-const PREFS = "usage-view:prefs";
+// A public installation must not inherit the personal collector’s remote opt-in or readings.
+const STORE = AUTO_REMOTE ? NAME : "usage-view:snapshots";
+const PREFS = `${STORE}:prefs`;
 /** This computer's last good figures, so a new window or a reload doesn't lose them. */
-const LAST = "usage-view:last";
+const LAST = `${STORE}:last`;
 /** What other mods read, and when the limit behind it resets. */
 const MARK = "panel.attention.usage";
 const MARK_UNTIL = `${NAME}.markUntil`;

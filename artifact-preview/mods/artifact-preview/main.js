@@ -30,8 +30,8 @@ import { parseDir, browseOpenPlan } from "./browse.js";
 import { feeds } from "./feeds.js";
 import { frame } from "./frame.js";
 import { onScreen } from "./kit.js";
-import { clean, related } from "./links.js";
-import { NAME, CACHE, enc, sha1, PROMOTE_SCRIPT, runSh, dirOf, boardCachePath, where, readSharedCurrent } from "./host.js";
+import { clean, related, isBoardUrl } from "./links.js";
+import { NAME, CACHE, enc, sha1, PROMOTE_SCRIPT, runSh, dirOf, boardCachePath, boards, where, readSharedCurrent } from "./host.js";
 
 const LIST_MS = 10000;
 const TICK_MS = 2000;
@@ -169,11 +169,12 @@ export default class Preview extends View {
 
   /** Opens one file. `publish`: writes `artifact-preview.current` so other copies stay in sync. */
   open(target, cx, known = null, quiet = false, publish = true) {
+    if (target.url && !isBoardUrl(target.url, boards())) return;
     if (this.editing) this.persistDraftOnLeave();
     const seq = ++this.seq;
     const normalised = {
-      path: target.url && !target.path ? boardCachePath(target.url) : target.path,
-      machine: target.machine ?? null,
+      path: target.url ? boardCachePath(target.url) : target.path,
+      machine: target.url ? null : target.machine ?? null,
       from: target.from ?? null,
       ...(target.url ? { url: target.url } : {}),
       ...(target.title ? { title: clean(target.title) } : {}),
@@ -533,7 +534,7 @@ export default class Preview extends View {
     const on = current.machine ?? null;
     const baseDir = on || current.url ? null : dirOf(current.path);
     const name = renderName(sha1, [
-      "html", on, current.path, s.mtime ?? 0, s.size ?? 0, s.inode ?? "", s.rev ?? "",
+      "html-restricted", on, current.path, s.mtime ?? 0, s.size ?? 0, s.inode ?? "", s.rev ?? "",
       job.width, job.net ? "on" : "off",
     ]);
     const rel = `${CACHE}/${name}`;
@@ -974,7 +975,7 @@ export default class Preview extends View {
     cx.notify();
   }
 
-  sendFeedback(cx) {
+  sendFeedback(cx, displayedKey, displayedAddress, displayedItems) {
     if (this.sending || !this.current) return;
     const store = this.reviewStore();
     const session = this.effectiveSession(store);
@@ -982,6 +983,13 @@ export default class Preview extends View {
 
     const live = agents();
     const resolved = resolveTarget(session, live, focused());
+    // The focused agent, open file or queue can change between drawing Send and the click.
+    if (displayedKey !== this.currentKey() || resolved.address !== displayedAddress ||
+        JSON.stringify(session.items) !== JSON.stringify(displayedItems)) {
+      notify({ title: "Feedback or recipient changed. Check before sending.", level: "warning", timeout: 4000 });
+      cx.notify();
+      return;
+    }
     const check = canSend(resolved.address, live);
     if (!check.ok) {
       notify({
@@ -1028,6 +1036,9 @@ export default class Preview extends View {
         const finalBatch = diskN === batch.batch ? batch : { ...batch, batch: diskN };
         const message = digest(finalBatch, batchPath);
 
+        // The file write may have crossed machines. Refuse an exited or newly blocked agent.
+        const ready = canSend(address, agents());
+        if (!ready.ok) throw new Error(ready.message);
         const sendRes = await hc(["send", address, message]);
         if (sendRes.code !== 0) {
           throw new Error(sendRes.stderr.trim() || `hc send exited ${sendRes.code}`);
@@ -1074,7 +1085,7 @@ export default class Preview extends View {
   /** Only for artefacts: the system's opener may run a script or a desktop entry it is handed. */
   canOpenOutside() {
     const c = this.current;
-    return Boolean(c && (c.url || (!c.machine && LISTED.has(kindOf(c.path)))));
+    return Boolean(c && (c.url ? isBoardUrl(c.url, boards()) : !c.machine && LISTED.has(kindOf(c.path))));
   }
 
   openOutside() {

@@ -198,6 +198,8 @@ const reduceWith = (keep: number, lines: string[]) =>
 
 test.skipIf(!hasAwk)("the sampled machine reduces a command line to a program and one script or package, in both ps shapes", () => {
   const commands: [string, string][] = [
+    [`node --token ${MARKER}.js app.ts`, "node app.ts"],
+    [`python --secret ${MARKER}/file.py worker.py`, "python worker.py"],
     [`node --token ${MARKER} /srv/u/proj/src/index.ts --db ${MARKER}`, "node proj/src/index.ts"],
     [`/usr/bin/curl -H Authorization:${MARKER} https://x/${MARKER}`, "curl"],
     [`bash -lc echo ${MARKER}`, "bash -c"],
@@ -573,7 +575,7 @@ test.skipIf(process.platform === "win32")("without a start time, the parent and 
   try {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(end([String(child.pid), "TERM", "-", String(process.pid), "3600"]).stdout.trim()).toBe("changed");
-    expect(end([String(child.pid), "TERM", "-", "2", "0"]).stdout.trim()).toBe("changed");
+    expect(end([String(child.pid), "TERM", "-", String(process.pid === 2 ? 3 : 2), "0"]).stdout.trim()).toBe("changed");
     expect(child.exitCode).toBeNull();
     expect(end([String(child.pid), "TERM", "-", String(process.pid), "0"]).status).toBe(0);
   } finally {

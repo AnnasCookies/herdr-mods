@@ -42,6 +42,8 @@ function reduce(line,   n, w, i, k, exe, name, shell, out, lead) {
       if (shell) { if (k ~ "^-[a-z]*c$") return out " -c"; continue }
       if (k == "-c" || k == "-e" || k == "-p" || k == "--eval" || k == "--print") return out
       lead = (k == "-m" || k == "-y" || k == "--yes" || k == "--")
+      # An option value may look exactly like a script path. Skip it before checking filelike.
+      if (!lead && !index(k, "=")) i++
       continue
     }
     if (shell || !safe(k)) return out

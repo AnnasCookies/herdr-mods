@@ -86,9 +86,10 @@ export const feeds = {
 
   /** Spaces switched to push their new links by themselves, as `machine/space` → since when. */
   autoSpaces() {
-    if (!boardHost()) return {};
+    const origin = boardHost();
     const saved = shared(`${NAME}.autopush`);
-    return saved && typeof saved === "object" ? saved : {};
+    // Old grants did not identify a destination. A manual push must never revive them.
+    return origin && saved?.origin === origin && saved.spaces && typeof saved.spaces === "object" ? saved.spaces : {};
   },
 
   autoKey(space) {
@@ -255,7 +256,7 @@ export const feeds = {
     this.boardBusy = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("curl", ["-sS", "-f", "-m", "10", "--max-filesize", "6000000", `${host}/api/list`], { cwd: appHome(), timeout: 15000 });
+        const r = await exec("curl", ["-q", "-g", "-sS", "-f", "-m", "10", "--max-filesize", "6000000", `${host}/api/list`], { cwd: appHome(), timeout: 15000 });
         if (r.code !== 0) throw new Error(clean(r.stderr, 160) || `curl exit ${r.code}`);
         const items = parseInventory(r.stdout, host);
         if (!items) throw new Error("its list wasn't understood");
@@ -281,7 +282,7 @@ export const feeds = {
     await mkdir(`${appHome()}/${CACHE}/board`, { recursive: true });
     const part = `${path}.${sha1(`${Date.now()}:${Math.random()}`).slice(0, 8)}.part`;
     try {
-      const r = await exec("curl", ["-sS", "-f", "-m", "30", "--max-filesize", String(MAX_PUSH_BYTES), "-o", part, url], { cwd: appHome(), timeout: 35000 });
+      const r = await exec("curl", ["-q", "-g", "-sS", "-f", "-m", "30", "--max-filesize", String(MAX_PUSH_BYTES), "-o", part, url], { cwd: appHome(), timeout: 35000 });
       if (r.code === 22) throw new Error("It isn't on the board any more");
       if (r.code === 63) throw new Error("Too big to preview. Open it in the browser.");
       if (r.code !== 0) throw new Error(`Can't fetch it from the board: ${clean(r.stderr, 160) || `curl exit ${r.code}`}`);
@@ -337,18 +338,20 @@ export const feeds = {
 
   /** Finds the file really meant, on its machine, then asks or pushes. */
   askPush(cx, file, { key, kind, relative = 0, why = null }) {
+    const origin = boardHost();
+    if (!origin) return;
     const seq = (this.askSeq = (this.askSeq ?? 0) + 1);
     this.pushAsk = null;
     cx.spawn(async (cx) => {
       const { project, real, error } = await this.projectFor(file);
-      if (seq !== this.askSeq) return;
+      if (seq !== this.askSeq || boardHost() !== origin) return;
       if (error) {
         notify({ title: "Couldn't push to the board", body: error, level: "error", timeout: 6000 });
         return;
       }
       const warnings = [...(why ? [why] : []), ...pushWarnings({ path: file.path, real, kind, relative, told: this.told() })];
-      if (!warnings.length) { this.doPush(cx, file, project, real); return; }
-      this.pushAsk = { key, file, warnings, project, real };
+      if (!warnings.length) { this.doPush(cx, file, project, real, origin); return; }
+      this.pushAsk = { key, file, warnings, project, real, origin };
       cx.notify();
     });
   },
@@ -374,12 +377,15 @@ export const feeds = {
   async sendToBoard(file, project, max, how) {
     const host = boardHost();
     if (!host) throw new Error("No board configured");
+    if (how.origin !== host) return null;
     const claims = { ...(shared(`${NAME}.pushing`) ?? {}) };
     const claim = `${file.machine ?? ""}\n${file.path}`;
     if (Date.now() - (claims[claim] ?? 0) < PUSH_CLAIM_MS) return null;
     setShared(`${NAME}.pushing`, { ...claims, [claim]: Date.now() });
     try {
       const name = project || (await this.projectFor(file)).project || dirOf(file.path).split("/").at(-1);
+      // Recheck after resolving the project. An earlier file in this queue can take a while.
+      if (boardHost() !== host || (how.auto && (!this.told() || this.autoSpaces()[how.key] !== how.since))) return null;
       const r = await runSh(
         PUSH_SCRIPT,
         [enc(file.path), enc(pushUrl(host, name, file.path)), enc(knownHashes(this.ledger(), host).join(" ")), String(max),
@@ -429,14 +435,15 @@ export const feeds = {
     cx.notify();
   },
 
-  doPush(cx, file, project, real) {
+  doPush(cx, file, project, real, origin) {
+    if (!origin || origin !== boardHost()) return;
     this.pushAsk = null;
     this.pushing = true;
     setShared(`${NAME}.board.told`, boardHost());
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const sent = await this.sendToBoard(file, project, MAX_PUSH_BYTES, { real });
+        const sent = await this.sendToBoard(file, project, MAX_PUSH_BYTES, { real, origin });
         if (sent) notify({ title: sent.already ? "Already on the board" : "On the board", body: sent.url, level: "success", timeout: 3500 });
         this.boardAt = 0;
       } catch (e) {
@@ -448,44 +455,50 @@ export const feeds = {
     });
   },
 
-  /** The switch for the space in front. Turning it on the first time says what the board is. */
+  /** A one-off push does not grant permission to publish future files. */
   toggleAuto(cx) {
-    if (!boardHost()) return;
+    const origin = boardHost();
     const space = spaces().find((s) => s.id === this.front?.space);
     const key = this.autoKey(space);
-    if (!key) return;
+    if (!origin || !key) return;
     const saved = { ...this.autoSpaces() };
-    if (saved[key]) delete saved[key];
-    else if (!this.told()) {
-      this.pushAsk = { key: "auto", auto: key, warnings: ["The board has no login. Anyone who can reach it can read what you push."] };
-      cx.notify();
-      return;
-    } else saved[key] = Date.now();
-    setShared(`${NAME}.autopush`, saved);
-    this.pushAsk = null;
+    if (saved[key]) {
+      delete saved[key];
+      setShared(`${NAME}.autopush`, { origin, spaces: saved });
+      this.pushAsk = null;
+    } else {
+      this.pushAsk = { key: "auto", auto: key, origin,
+        warnings: [`Share new files from ${clean(space.name || space.id, 60)} automatically? Anyone who can reach the board can read them.`] };
+    }
     cx.notify();
   },
 
-  confirmPush(cx) {
-    const ask = this.pushAsk;
-    if (!ask) return;
+  confirmPush(cx, ask) {
+    if (!ask || ask !== this.pushAsk) return;
+    this.pushAsk = null;
+    cx.notify();
+    if (!ask.origin || ask.origin !== boardHost()) return;
     if (ask.auto) {
-      setShared(`${NAME}.board.told`, boardHost());
-      setShared(`${NAME}.autopush`, { ...this.autoSpaces(), [ask.auto]: Date.now() });
-      this.pushAsk = null;
-      cx.notify();
-    } else this.doPush(cx, ask.file, ask.project, ask.real);
+      const space = spaces().find((s) => s.id === this.front?.space);
+      if (ask.auto !== this.autoKey(space)) return;
+      setShared(`${NAME}.board.told`, ask.origin);
+      setShared(`${NAME}.autopush`, { origin: ask.origin, spaces: { ...this.autoSpaces(), [ask.auto]: Date.now() } });
+    } else if (ask.key === "hand" || ask.key === this.currentKey()) {
+      this.doPush(cx, ask.file, ask.project, ask.real, ask.origin);
+    }
   },
 
   /** Links that arrived in a switched-on space since it was switched on, one at a time. */
   autoPush(cx, machine) {
     if (this.autoBusy || checking() || !this.told()) return;
+    const origin = boardHost();
     const auto = this.autoSpaces();
     const ledger = this.ledger();
     const queue = [];
     for (const space of spaces()) {
-      const since = auto[this.autoKey(space)];
-      if (!since || (space.machine ?? null) !== (machine ?? null)) continue;
+      const key = this.autoKey(space);
+      const since = auto[key];
+      if (!Number.isSafeInteger(since) || since <= 0 || (space.machine ?? null) !== (machine ?? null)) continue;
       const links = pushableLinks(this.feed(machine).records, { ...spaceTerminals(space), live: liveTerminals(machine) });
       for (const link of links) {
         const info = link.path ? this.fileInfo(machine, link.path) : null;
@@ -499,7 +512,7 @@ export const feeds = {
         const tried = `${machine ?? ""}|${link.path}|${info.size}|${info.mtime}`;
         if (this.autoTried.has(tried) || boardState(ledger, boardHost(), file)?.state === "same") continue;
         this.autoTried.add(tried);
-        queue.push({ file, how: { auto: true, folder: space.folder ?? null, cwd: link.cwd ?? null } });
+        queue.push({ file, how: { auto: true, origin, key, since, folder: space.folder ?? null, cwd: link.cwd ?? null } });
       }
     }
     if (!queue.length) return;

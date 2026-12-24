@@ -346,7 +346,7 @@ export function quoteContext(source, start, end, n = DEFAULT_CONTEXT_CHARS) {
 }
 
 /** Builds a Markdown or source-editor `range` anchor from half-open UTF-16 offsets `[start, end)`. */
-export function rangeAnchor(source, start, end, n = DEFAULT_CONTEXT_CHARS) {
+export function rangeAnchor(source, start, end, n = 0) {
   const s = String(source ?? "");
   const a = Math.max(0, Math.min(Math.floor(Number(start) || 0), s.length));
   const b = Math.max(a, Math.min(Math.floor(Number(end) || 0), s.length));
@@ -421,7 +421,7 @@ export function locateQuote(source, text, n = DEFAULT_CONTEXT_CHARS) {
 }
 
 /** Builds a rendered-HTML `quote` anchor. Sets `line` only when unique; marks `ambiguous` when repeated. */
-export function quoteAnchor(source, text, n = DEFAULT_CONTEXT_CHARS) {
+export function quoteAnchor(source, text, n = 0) {
   const loc = locateQuote(source, text, n);
   const anchor = {
     kind: "quote",
@@ -512,9 +512,10 @@ export function toBatch(session, batchNumber, now = new Date().toISOString()) {
     } else {
       const a = item.anchor ?? { kind: "file" };
       const outAnchor = { ...a };
-      if (outAnchor.kind === "quote" && outAnchor.line == null && outAnchor.ambiguous) {
-        outAnchor.ambiguous = true;
-      }
+      // Older queues saved text on either side of the selection. Preserve the batch schema
+      // without forwarding that unselected text to another terminal or machine.
+      if ("prefix" in outAnchor) outAnchor.prefix = "";
+      if ("suffix" in outAnchor) outAnchor.suffix = "";
       comments.push({
         id: item.id,
         anchor: outAnchor,

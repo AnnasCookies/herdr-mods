@@ -8,6 +8,7 @@ import {
 import { fmtSize } from "./artifacts.js";
 import { fileKey, removeItem, clearItems, staleEditIds } from "./review.js";
 import { resolveTarget } from "./route.js";
+import { annotatable, startAnnotations } from "./annotation-launch.js";
 import { clampPage, htmlPinSelection } from "./render.js";
 import { prepareListing, parentPath, homeTarget, machineList } from "./browse.js";
 import { btn, renderActionBar, renderComposer, renderFeedbackTab } from "./ui-queue.js";
@@ -75,10 +76,10 @@ export const frame = {
     if (!ask || (ask.key !== "auto" && ask.key !== "hand" && ask.key !== this.currentKey())) return null;
     const to = ask.auto ? "" : ask.project ? ` Project: ${ask.project}.` : "";
     return v_flex().id("pv-ask").flex_none().mx(PAD - 6).my(4).p(8).gap(6).rounded(7).bg(t.raised)
-      .child(div().text_size(TEXT.small).text_color(t.foreground).child(`${ask.warnings.join(" ")}${to}`))
+      .child(div().text_size(TEXT.small).text_color(t.foreground).child(`${ask.warnings.join(" ")}${to} Board: ${ask.origin}`))
       .child(h_flex().gap(6).justify_end()
         .child(btn(t, "pv-ask-no", "Cancel", (cx) => { this.pushAsk = null; cx.notify(); }))
-        .child(btn(t, "pv-ask-yes", ask.auto ? "Turn on" : "Push", (cx) => this.confirmPush(cx), { primary: true })));
+        .child(btn(t, "pv-ask-yes", ask.auto ? "Turn on" : "Push", (cx) => this.confirmPush(cx, ask), { primary: true })));
   },
 
   followButton(t) {
@@ -254,12 +255,16 @@ export const frame = {
     const feed = this.feed(c.machine);
     const path = c.url ?? c.path;
     const where = `${c.machine ? `${c.machine}: ` : ""}${shortPath(path, feed.home ?? this.feed(this.front?.machine).home, Math.max(16, Math.floor((this.width - 200) / 6.2)))}`;
+    const canAnnotate = !this.editing && !this.composer && annotatable(s);
     const canStep = this.trail.length > 1 && this.trailAt >= 0;
 
     const top = h_flex().flex_none().h(HEADER_H).px(8).gap(4).items_center()
       .child(iconButton(t, "pv-back", `${ICON}/i-back.svg`, "Back to the list (Esc)", (cx) => this.showList(cx)))
       .child(div().id("pv-title").flex_1().min_w(0).truncate().px(2).text_size(TEXT.title).font_medium().tooltip(path)
         .child(c.title || clean(nameOf(path))))
+      .when(canAnnotate, (el) => el.child(btn(t, "pv-annotate",
+        this.openingAnnotations ? "Opening…" : "Click to annotate", (cx) => startAnnotations(this, cx),
+        { primary: true, disabled: this.openingAnnotations, tooltip: "Annotate a private copy in your local browser" })))
       .when(canStep, (el) => el
         .child(iconButton(t, "pv-prev", `${ICON}/i-prev.svg`, "Previous ([)", (cx) => this.step(-1, cx), { disabled: this.trailAt <= 0 }))
         .child(iconButton(t, "pv-next", `${ICON}/i-next.svg`, "Next (])", (cx) => this.step(1, cx), { disabled: this.trailAt >= this.trail.length - 1 })))
@@ -347,6 +352,7 @@ export const frame = {
   },
 
   feedbackProps(session, staleIds, resolved, liveAgents, f) {
+    const displayedKey = this.currentKey();
     const s = this.shown;
     return {
       current: this.current,
@@ -392,7 +398,7 @@ export const frame = {
         if (this.focusedItemId === id) this.focusedItemId = null;
         cx.notify();
       },
-      onSend: (cx) => this.sendFeedback(cx),
+      onSend: (cx) => this.sendFeedback(cx, displayedKey, resolved.address, session?.items),
       onClear: (cx) => {
         const now = Date.now();
         if (this.clearConfirmUntil > now) {

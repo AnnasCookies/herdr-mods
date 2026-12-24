@@ -307,7 +307,7 @@ if command -v sha256sum >/dev/null 2>&1; then hash=$(sha256sum < "$work/body" | 
 elif command -v shasum >/dev/null 2>&1; then hash=$(shasum -a 256 < "$work/body" | cut -d' ' -f1)
 else exit 7; fi
 case " $known " in *" $hash "*) echo "dup $hash"; exit 0 ;; esac
-status=$(curl -sS -m 60 -o "$work/reply" -w '%{http_code}' -X POST -H 'content-type: application/octet-stream' --data-binary "@$work/body" "$url") || exit 12
+status=$(curl -q -g -sS -m 60 -o "$work/reply" -w '%{http_code}' -X POST -H 'content-type: application/octet-stream' --data-binary "@$work/body" "$url") || exit 12
 echo "sent $hash $size $status"
 head -c 4000 "$work/reply"
 `;

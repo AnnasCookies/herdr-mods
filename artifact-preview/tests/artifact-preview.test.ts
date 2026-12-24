@@ -113,3 +113,25 @@ test("feedback cannot be sent to a shell or an agent waiting at a prompt", () =>
   expect(canSend("t1", agents).ok).toBe(false);
   expect(canSend("t2", agents).ok).toBe(true);
 });
+
+test("remote HTML carries the local file restriction, and the asset hint strips URL credentials", () => {
+  const page = stageHtml('<!doctype html><script src="file:///work/other.js"></script><head></head>', null);
+  expect(page.indexOf('Content-Security-Policy')).toBeGreaterThan(0);
+  expect(page.indexOf('Content-Security-Policy')).toBeLessThan(page.indexOf('file:///work'));
+  const authority = ["sample", "private-marker"].join(":") + "@" + "assets.example";
+  expect(externalRefs('<img src="https://' + authority + '/sample">').hosts).toEqual(["assets.example"]);
+});
+
+test("feedback cannot silently switch to another agent or include unselected text", async () => {
+  const { resolveTarget } = await import("../mods/artifact-preview/route.js");
+  const { rangeAnchor, quoteAnchor, toBatch } = await import("../mods/artifact-preview/review.js");
+  expect(resolveTarget({ target: "t1" }, [{ address: "t2" }], { agent: "t2" }).address).toBeNull();
+  const s = "marker sample marker";
+  for (const anchor of [rangeAnchor(s, 7, 13), quoteAnchor(s, "sample")]) {
+    expect(anchor.quote).toBe("sample");
+    expect(JSON.stringify(anchor)).not.toContain("marker");
+    const old = { ...anchor, prefix: "marker", suffix: "marker" };
+    const batch = toBatch({ items: [{ id: "first", type: "comment", text: "note", anchor: old }], file: { path: "/work/example" } }, 1);
+    expect(JSON.stringify(batch)).not.toContain("marker");
+  }
+});

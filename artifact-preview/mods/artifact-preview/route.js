@@ -38,7 +38,7 @@ function findAgent(address, agentsList) {
 /**
  * Resolves which live agent should receive feedback for a review session.
  * Priority:
- *  1. `session.target` (sticky user choice) if still in `agents()`
+ *  1. `session.target` (explicit choice). If it left, require another choice.
  *  2. `session.from.terminal` (qualified with `from.machine`) if in `agents()` — "opened it"
  *  3. Highest-`seq` agent in `session.from.tab` — "same tab"
  *  4. `focused.agent` (or `focused.terminal` when it is itself an agent) if in `agents()` — "focused"
@@ -50,6 +50,7 @@ export function resolveTarget(session, agentsList, focusedInfo) {
   if (session?.target) {
     const sticky = findAgent(session.target, live);
     if (sticky) return { address: sticky.address, agent: sticky, reason: "selected" };
+    return { address: null, agent: null, reason: "none" };
   }
 
   const from = session?.from ?? null;

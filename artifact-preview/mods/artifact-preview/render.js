@@ -12,7 +12,7 @@ export const HTML_WIDTHS = [900, 1280];
 export const DEFAULT_HTML_WIDTH = 1280;
 
 const PDF_ZOOMS = { fit: 1400, large: 2200, max: 3200 };
-const BOARD_POLICY = "default-src http: https: ws: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; object-src 'none'";
+const REMOTE_POLICY = "default-src http: https: ws: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; object-src 'none'";
 const PROBE =
   `<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body;d.setAttribute("data-herdr-pv-h",String(Math.max(d.scrollHeight,b?b.scrollHeight:0)))},2500))</script>`;
 
@@ -174,27 +174,30 @@ export function stageHtml(html, dir) {
   const base = local && !found.hasBase ? `<base href="${fileBaseHref(dir)}">` : "";
   const chunk = base + PROBE;
   const at = found.headEnd >= 0 ? found.headEnd : found.htmlEnd >= 0 ? found.htmlEnd : found.doctypeEnd;
-  return at >= 0 ? insertAt(src, at, chunk) : chunk + src;
+  const staged = at >= 0 ? insertAt(src, at, chunk) : chunk + src;
+  return local ? staged : restrictRemote(staged);
 }
 
-/**
- * A page from the board, ready to stage. Anyone on the tailnet can put one there, and it is drawn
- * from a `file:` address, where a page may load this machine's own files. The policy stops that: it
- * allows the web and nothing local. It has to come before anything of the page's own, so it goes
- * first, or straight after a doctype the page opens with (a doctype ends at its first `>`), and
- * never into a `<head>` that the page could have put a script in front of.
- */
+// Both kinds of remote document are rendered from a file on this computer. Put the policy
+// before any supplied markup, even a script before <head>. Keep an initial doctype in front.
+function restrictRemote(src, insert = "") {
+  const lead = /^\s*<!doctype[^>]*>/i.exec(src)?.[0] ?? "";
+  return `${lead}<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${REMOTE_POLICY}">${insert}${src.slice(lead.length)}`;
+}
+
 export function stageBoardHtml(html, url) {
   const src = String(html ?? "");
-  const lead = /^\s*<!doctype[^>]*>/i.exec(src)?.[0] ?? "";
   const base = String(url).slice(0, String(url).lastIndexOf("/") + 1).replace(/&/g, "&amp;").replace(/"/g, "%22").replace(/</g, "%3C");
   const own = scanDocument(src, true).hasBase ? "" : `<base href="${base}">`;
-  return `${lead}<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${BOARD_POLICY}">${own}${PROBE}${src.slice(lead.length)}`;
+  return restrictRemote(src, own + PROBE);
 }
 
+// The banner is visible even when the network is off. Never show user information from a URL.
 function hostOf(url) {
-  const found = String(url).match(/^https?:\/\/([^/?#]+)/i);
-  return found ? found[1].toLowerCase() : "";
+  const authority = String(url).match(/^https?:\/\/([^/?#]+)/i)?.[1] ?? "";
+  const host = authority.slice(authority.lastIndexOf("@") + 1).toLowerCase();
+  if (!host) return "";
+  return host.length <= 260 && /^(?:[a-z0-9.-]+|\[[a-f0-9:.]+\])(?::\d{1,5})?$/.test(host) ? host : "unknown host";
 }
 
 const SKIP_URL = /^(?:data:|javascript:|mailto:|blob:|#)/i;

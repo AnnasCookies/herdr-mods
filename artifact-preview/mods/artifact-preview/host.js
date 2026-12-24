@@ -3,7 +3,7 @@
 import { agents, appHome, exec, focused, panes, shared, spaces, terminals } from "herdr";
 import { Buffer } from "buffer";
 import { createHash } from "crypto";
-import { boardBase, boardList, nameOf, harnessOf } from "./links.js";
+import { boardBase, boardList, isBoardUrl, nameOf, harnessOf } from "./links.js";
 import { cacheSafe } from "./board.js";
 
 export const NAME = "artifact-preview";
@@ -93,8 +93,11 @@ export function where() {
 /** What a copy of Preview or another mod last asked to have open. */
 export function readSharedCurrent() {
   const cur = shared(`${NAME}.current`);
-  if (cur && typeof cur === "object" && (cur.path || cur.url)) return cur;
-  const open = shared(`${NAME}.open`);
-  if (open && typeof open === "object" && (open.path || open.url)) return open;
-  return null;
+  const target = cur?.url || cur?.path ? cur : shared(`${NAME}.open`);
+  if (!target || typeof target !== "object") return null;
+  if (target.url) {
+    if (!isBoardUrl(target.url, boards())) return null;
+    return { ...target, path: boardCachePath(target.url), machine: null };
+  }
+  return typeof target.path === "string" && target.path ? target : null;
 }

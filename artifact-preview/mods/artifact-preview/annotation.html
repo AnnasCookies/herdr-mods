@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Annotate · Herdr</title>
+    <link rel="stylesheet" href="/annotation.css" />
+    <script type="module" src="/annotation-client.js"></script>
+  </head>
+  <body>
+    <!-- Lucide 1.88.0, ISC and MIT licences in LICENSE-Lucide.txt. -->
+    <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+      <symbol id="i-mouse-pointer-2" viewBox="0 0 24 24">
+        <path
+          d="M13.97 15.76a3 3 0 0 1 1.8-1.8l5.71-2.08a1 1 0 0 0-.1-1.8l-17-7a1 1 0 0 0-1.3 1.3l7 17a1 1 0 0 0 1.86-.04z"
+        />
+      </symbol>
+      <symbol id="i-hand" viewBox="0 0 24 24">
+        <path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2" />
+        <path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
+        <path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+        <path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+      </symbol>
+      <symbol id="i-map-pin" viewBox="0 0 24 24">
+        <path
+          d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"
+        />
+        <circle cx="12" cy="10" r="3" />
+      </symbol>
+      <symbol id="i-square" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2" /></symbol>
+      <symbol id="i-move-up-right" viewBox="0 0 24 24">
+        <path d="M13 5h6v6" />
+        <path d="M19 5 5 19" />
+      </symbol>
+      <symbol id="i-pencil" viewBox="0 0 24 24">
+        <path
+          d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"
+        />
+        <path d="m15 5 4 4" />
+      </symbol>
+      <symbol id="i-type" viewBox="0 0 24 24">
+        <path d="M12 4v16" />
+        <path d="M4 7V5a1 1 0 0 1 1-1h14a1 1 0 0 1 1 1v2" />
+        <path d="M9 20h6" />
+      </symbol>
+      <symbol id="i-undo-2" viewBox="0 0 24 24">
+        <path d="M9 14 4 9l5-5" />
+        <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11" />
+      </symbol>
+      <symbol id="i-redo-2" viewBox="0 0 24 24">
+        <path d="m15 14 5-5-5-5" />
+        <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5 5.5 5.5 0 0 0 9.5 20H13" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24">
+        <path d="M5 12h14" />
+        <path d="M12 5v14" />
+      </symbol>
+      <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14" /></symbol>
+      <symbol id="i-scan" viewBox="0 0 24 24">
+        <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+        <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+        <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+        <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+      </symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+      <symbol id="i-send" viewBox="0 0 24 24">
+        <path
+          d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z"
+        />
+        <path d="M20.7 3.3 9.34 14.66" />
+      </symbol>
+      <symbol id="i-save" viewBox="0 0 24 24">
+        <path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+        <path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7" />
+        <path d="M7 3v4a1 1 0 0 0 1 1h7" />
+      </symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+        <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+      </symbol>
+      <symbol id="i-panel-right" viewBox="0 0 24 24">
+        <rect width="18" height="18" x="3" y="3" rx="2" />
+        <path d="M15 3v18" />
+      </symbol>
+      <symbol id="i-message-square" viewBox="0 0 24 24">
+        <path
+          d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"
+        />
+      </symbol>
+      <symbol id="i-trash-2" viewBox="0 0 24 24">
+        <path d="M10 11v6" />
+        <path d="M14 11v6" />
+        <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+        <path d="M3 6h18" />
+        <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+      </symbol>
+      <symbol id="i-arrow-up-right" viewBox="0 0 24 24">
+        <path d="M7 7h10v10" />
+        <path d="M7 17 17 7" />
+      </symbol>
+      <symbol id="i-paperclip" viewBox="0 0 24 24">
+        <path
+          d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"
+        />
+      </symbol>
+      <symbol id="i-image" viewBox="0 0 24 24">
+        <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+        <circle cx="9" cy="9" r="2" />
+        <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path d="M12 15V3" />
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+        <path d="m7 10 5 5 5-5" />
+      </symbol>
+      <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+      <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+      <symbol id="i-bold" viewBox="0 0 24 24">
+        <path d="M6 12h9a4 4 0 0 1 0 8H7a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h7a4 4 0 0 1 0 8" />
+      </symbol>
+      <symbol id="i-italic" viewBox="0 0 24 24">
+        <line x1="19" x2="10" y1="4" y2="4" />
+        <line x1="14" x2="5" y1="20" y2="20" />
+        <line x1="15" x2="9" y1="4" y2="20" />
+      </symbol>
+      <symbol id="i-underline" viewBox="0 0 24 24">
+        <path d="M6 4v6a6 6 0 0 0 12 0V4" />
+        <line x1="4" x2="20" y1="20" y2="20" />
+      </symbol>
+      <symbol id="i-align-left" viewBox="0 0 24 24">
+        <path d="M21 5H3" />
+        <path d="M15 12H3" />
+        <path d="M17 19H3" />
+      </symbol>
+      <symbol id="i-align-center" viewBox="0 0 24 24">
+        <path d="M21 5H3" />
+        <path d="M17 12H7" />
+        <path d="M19 19H5" />
+      </symbol>
+      <symbol id="i-align-right" viewBox="0 0 24 24">
+        <path d="M21 5H3" />
+        <path d="M21 12H9" />
+        <path d="M21 19H7" />
+      </symbol>
+      <symbol id="i-ban" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M4.929 4.929 19.07 19.071" />
+      </symbol>
+      <symbol id="i-rotate-ccw" viewBox="0 0 24 24">
+        <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+        <path d="M3 3v5h5" />
+      </symbol>
+      <symbol id="i-circle-check" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <path d="m16 9-5.5 5.5L8 12" />
+      </symbol>
+      <symbol id="i-check-check" viewBox="0 0 24 24">
+        <path d="M18 6 7 17l-5-5" />
+        <path d="m22 10-7.5 7.5L13 16" />
+      </symbol>
+      <symbol id="i-file-text" viewBox="0 0 24 24">
+        <path
+          d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"
+        />
+        <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+        <path d="M10 9H8" />
+        <path d="M16 13H8" />
+        <path d="M16 17H8" />
+      </symbol>
+      <symbol id="i-code-xml" viewBox="0 0 24 24">
+        <path d="m18 16 4-4-4-4" />
+        <path d="m6 8-4 4 4 4" />
+        <path d="m14.5 4-5 16" />
+      </symbol>
+      <symbol id="i-square-pen" viewBox="0 0 24 24">
+        <path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+        <path
+          d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"
+        />
+      </symbol>
+      <symbol id="i-text-cursor-input" viewBox="0 0 24 24">
+        <path d="M12 20h-1a2 2 0 0 1-2-2 2 2 0 0 1-2 2H6" />
+        <path d="M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7" />
+        <path d="M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1" />
+        <path d="M6 4h1a2 2 0 0 1 2 2 2 2 0 0 1 2-2h1" />
+        <path d="M9 6v12" />
+      </symbol>
+      <symbol id="i-pen-line" viewBox="0 0 24 24">
+        <path d="M13 21h8" />
+        <path
+          d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"
+        />
+      </symbol>
+      <symbol id="i-printer" viewBox="0 0 24 24">
+        <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+        <path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6" />
+        <rect x="6" y="14" width="12" height="8" rx="1" />
+      </symbol>
+      <symbol id="i-x" viewBox="0 0 24 24">
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </symbol>
+      <symbol id="i-zoom-in" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="8" />
+        <line x1="21" x2="16.65" y1="21" y2="16.65" />
+        <line x1="11" x2="11" y1="8" y2="14" />
+        <line x1="8" x2="14" y1="11" y2="11" />
+      </symbol>
+      <symbol id="i-file-down" viewBox="0 0 24 24">
+        <path
+          d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"
+        />
+        <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+        <path d="M12 18v-6" />
+        <path d="m9 15 3 3 3-3" />
+      </symbol>
+      <symbol id="i-circle-alert" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <line x1="12" x2="12" y1="8" y2="12" />
+        <line x1="12" x2="12.01" y1="16" y2="16" />
+      </symbol>
+      <symbol id="i-file-image" viewBox="0 0 24 24">
+        <path
+          d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"
+        />
+        <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+        <circle cx="10" cy="12" r="2" />
+        <path d="m20 17-1.296-1.296a2.41 2.41 0 0 0-3.408 0L9 22" />
+      </symbol>
+      <symbol id="i-list-filter" viewBox="0 0 24 24">
+        <path d="M2 5h20" />
+        <path d="M6 12h12" />
+        <path d="M9 19h6" />
+      </symbol>
+      <symbol id="i-move" viewBox="0 0 24 24">
+        <path d="M12 2v20" />
+        <path d="m15 19-3 3-3-3" />
+        <path d="m19 9 3 3-3 3" />
+        <path d="M2 12h20" />
+        <path d="m5 9-3 3 3 3" />
+        <path d="m9 5 3-3 3 3" />
+      </symbol>
+    </svg>
+    <header>
+      <div class="brand">
+        <svg class="ic" aria-hidden="true"><use href="#i-square-pen"></use></svg>
+      </div>
+      <div class="title">
+        <h1 id="title">Annotate</h1>
+        <div id="status" role="status">Opening locally…</div>
+      </div>
+      <div class="actions">
+        <button id="save" title="Save an editable local review (Ctrl or Cmd + S)">
+          <svg class="ic" aria-hidden="true"><use href="#i-save"></use></svg> Save
+        </button>
+        <button id="copy">
+          <svg class="ic" aria-hidden="true"><use href="#i-download"></use></svg> Save a copy
+        </button>
+        <button id="send" class="primary">
+          <svg class="ic" aria-hidden="true"><use href="#i-send"></use></svg> Send to agent
+        </button>
+        <button
+          type="button"
+          id="toggle-list"
+          title="Show or hide annotations"
+          aria-label="Show or hide annotations"
+          aria-expanded="true"
+          aria-controls="rail"
+        >
+          <svg class="ic" aria-hidden="true"><use href="#i-panel-right"></use></svg>
+        </button>
+      </div>
+    </header>
+    <div class="bar" id="bar">
+      <div class="rack" role="group" aria-label="Drawing tools">
+        <button type="button" id="undo" title="Undo (Ctrl or Cmd + Z)" aria-label="Undo (Ctrl or Cmd + Z)">
+          <svg class="ic" aria-hidden="true"><use href="#i-undo-2"></use></svg></button
+        ><button
+          type="button"
+          id="redo"
+          title="Redo (Ctrl or Cmd + Shift + Z)"
+          aria-label="Redo (Ctrl or Cmd + Shift + Z)"
+        >
+          <svg class="ic" aria-hidden="true"><use href="#i-redo-2"></use></svg></button
+        ><i></i>
+        <button
+          type="button"
+          data-tool="select"
+          aria-label="Select and move"
+          title="Select and move (V)"
+          aria-pressed="false"
+        >
+          <svg class="ic" aria-hidden="true"><use href="#i-mouse-pointer-2"></use></svg></button
+        ><button type="button" data-tool="hand" aria-label="Pan" title="Pan (H)" aria-pressed="false">
+          <svg class="ic" aria-hidden="true"><use href="#i-hand"></use></svg>
+        </button>
+        <button type="button" data-tool="pin" aria-label="Pin a comment" title="Pin a comment (P)" aria-pressed="true">
+          <svg class="ic" aria-hidden="true"><use href="#i-map-pin"></use></svg><span>Pin</span></button
+        ><button
+          type="button"
+          data-tool="box"
+          aria-label="Highlight an area"
+          title="Highlight an area (R)"
+          aria-pressed="false"
+        >
+          <svg class="ic" aria-hidden="true"><use href="#i-square"></use></svg><span>Area</span></button
+        ><button
+          type="button"
+          data-tool="arrow"
+          aria-label="Draw an arrow"
+          title="Draw an arrow (A)"
+          aria-pressed="false"
+        >
+          <svg class="ic" aria-hidden="true"><use href="#i-move-up-right"></use></svg></button
+        ><button type="button" data-tool="pen" aria-label="Freehand" title="Freehand (D)" aria-pressed="false">
+          <svg class="ic" aria-hidden="true"><use href="#i-pencil"></use></svg></button
+        ><button type="button" data-tool="text" aria-label="Text box" title="Text box (T)" aria-pressed="false">
+          <svg class="ic" aria-hidden="true"><use href="#i-type"></use></svg><span>Text</span></button
+        ><button
+          type="button"
+          data-tool="edit"
+          aria-label="Edit HTML text"
+          title="Edit HTML text (E)"
+          aria-pressed="false"
+        >
+          <svg class="ic" aria-hidden="true"><use href="#i-text-cursor-input"></use></svg><span>Edit text</span>
+        </button>
+        <i></i>
+        <div id="colours" role="group" aria-label="Annotation colour"></div>
+        <label class="custom" title="Custom colour"
+          ><input id="colour" type="color" aria-label="Custom colour" value="#6954dc"
+        /></label>
+        <select id="size" aria-label="Line width" title="Line width">
+          <option value="1">1 px</option>
+          <option value="2">2 px</option>
+          <option value="3" selected>3 px</option>
+          <option value="4">4 px</option>
+          <option value="6">6 px</option>
+          <option value="8">8 px</option>
+          <option value="12">12 px</option>
+        </select>
+      </div>
+      <div class="group zoom">
+        <button type="button" id="minus" title="Zoom out" aria-label="Zoom out">
+          <svg class="ic" aria-hidden="true"><use href="#i-minus"></use></svg></button
+        ><button type="button" id="fit" title="Fit page to width (F)" aria-label="Fit page to width (F)">
+          <svg class="ic" aria-hidden="true"><use href="#i-scan"></use></svg></button
+        ><button id="zoom" title="Return to 100%">100%</button
+        ><button type="button" id="plus" title="Zoom in" aria-label="Zoom in">
+          <svg class="ic" aria-hidden="true"><use href="#i-plus"></use></svg>
+        </button>
+      </div>
+    </div>
+    <div id="format" class="bar" role="group" aria-label="Text formatting" hidden>
+      <select id="font" aria-label="Font family"></select>
+      <input type="number" aria-label="Font size" id="fontSize" min="8" max="144" value="22" />
+      <button type="button" id="bold" title="Bold" aria-label="Bold">
+        <svg class="ic" aria-hidden="true"><use href="#i-bold"></use></svg></button
+      ><button type="button" id="italic" title="Italic" aria-label="Italic">
+        <svg class="ic" aria-hidden="true"><use href="#i-italic"></use></svg></button
+      ><button type="button" id="underline" title="Underline" aria-label="Underline">
+        <svg class="ic" aria-hidden="true"><use href="#i-underline"></use></svg></button
+      ><i></i>
+      <button type="button" id="left" title="Align left" aria-label="Align left">
+        <svg class="ic" aria-hidden="true"><use href="#i-align-left"></use></svg></button
+      ><button type="button" id="center" title="Align centre" aria-label="Align centre">
+        <svg class="ic" aria-hidden="true"><use href="#i-align-center"></use></svg></button
+      ><button type="button" id="right" title="Align right" aria-label="Align right">
+        <svg class="ic" aria-hidden="true"><use href="#i-align-right"></use></svg>
+      </button>
+      <label class="text-colour">Text <input type="color" aria-label="Text colour" id="ink" value="#162139" /></label>
+      <button class="end" id="finish">
+        Done <svg class="ic" aria-hidden="true"><use href="#i-check"></use></svg>
+      </button>
+    </div>
+    <main>
+      <section id="work" aria-label="Annotation workspace">
+        <div id="viewport" tabindex="0">
+          <div id="paper">
+            <div id="stage">
+              <img id="source" alt="Document being annotated" draggable="false" hidden />
+              <iframe id="html" title="Editable document" sandbox="allow-same-origin" hidden></iframe>
+              <pre id="raw" hidden></pre>
+              <canvas id="overlay" aria-label="Click to annotate or drag to highlight an area"></canvas>
+            </div>
+          </div>
+          <div id="loading" role="status">Opening document…</div>
+        </div>
+        <footer>
+          <span id="hint"></span>
+          <div id="modes" hidden><button id="document">HTML</button><button id="picture">Snapshot</button></div>
+          <div id="pages" hidden>
+            <button type="button" id="prev" title="Previous page" aria-label="Previous page">
+              <svg class="ic" aria-hidden="true"><use href="#i-chevron-left"></use></svg></button
+            ><label>Page <input type="number" id="page" min="1" aria-label="Page number" /> <span id="of"></span></label
+            ><button type="button" id="next" title="Next page" aria-label="Next page">
+              <svg class="ic" aria-hidden="true"><use href="#i-chevron-right"></use></svg>
+            </button>
+          </div>
+          <button id="end-session" title="End the local annotation session" aria-label="End local session">
+            <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg> End session
+          </button>
+        </footer>
+      </section>
+      <aside id="rail">
+        <div class="rail-head">
+          <h2>Annotations</h2>
+          <span id="count">0</span>
+          <button type="button" id="close-list" title="Close annotations" aria-label="Close annotations" class="end">
+            <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg>
+          </button>
+        </div>
+        <div id="filters">
+          <button data-filter="all" aria-pressed="true">All</button><button data-filter="open">Open</button
+          ><button data-filter="resolved">Resolved</button>
+        </div>
+        <div id="list"></div>
+        <div id="composer" hidden>
+          <div class="row">
+            <strong id="editing"></strong>
+            <button type="button" id="resolve" title="Resolve annotation" aria-label="Resolve annotation" class="end">
+              <svg class="ic" aria-hidden="true"><use href="#i-circle-check"></use></svg></button
+            ><button type="button" id="duplicate" title="Duplicate annotation" aria-label="Duplicate annotation">
+              <svg class="ic" aria-hidden="true"><use href="#i-copy"></use></svg></button
+            ><button type="button" id="delete" title="Delete annotation" aria-label="Delete annotation" class="danger">
+              <svg class="ic" aria-hidden="true"><use href="#i-trash-2"></use></svg>
+            </button>
+          </div>
+          <textarea
+            id="comment"
+            maxlength="4000"
+            rows="3"
+            placeholder="Add a comment or paste a screenshot…"
+            aria-label="Annotation text"
+          ></textarea>
+          <div id="attachments"></div>
+          <div class="row">
+            <button id="attach" title="Attach or paste a screenshot">
+              <svg class="ic" aria-hidden="true"><use href="#i-paperclip"></use></svg> Add image
+            </button>
+            <input type="file" id="file" accept="image/png,image/jpeg,image/webp" multiple hidden />
+            <button id="done" class="end primary">Done</button>
+          </div>
+        </div>
+      </aside>
+    </main>
+    <dialog id="copies">
+      <div class="row">
+        <h2>Save a copy</h2>
+        <button type="button" id="cancel-copy" title="Close" aria-label="Close" class="end">
+          <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <p>Choose what to include. Your original stays unchanged.</p>
+      <button data-export="html">
+        <svg class="ic" aria-hidden="true"><use href="#i-file-text"></use></svg
+        ><span>Annotated HTML<small>All pages, notes and screenshots · offline</small></span>
+      </button>
+      <button data-export="png">
+        <svg class="ic" aria-hidden="true"><use href="#i-file-image"></use></svg
+        ><span>Marked-up PNG<small>Current picture or PDF page with overlays</small></span>
+      </button>
+      <button data-export="clean">
+        <svg class="ic" aria-hidden="true"><use href="#i-code-xml"></use></svg
+        ><span>Edited HTML<small>Static page with your text changes, without notes</small></span>
+      </button>
+      <button data-export="print">
+        <svg class="ic" aria-hidden="true"><use href="#i-printer"></use></svg
+        ><span>Print or save as PDF<small>All pages and their annotations</small></span>
+      </button>
+      <p class="muted">Highlights are not redactions. Copies can include the original content.</p>
+    </dialog>
+    <dialog id="delivery">
+      <div class="row">
+        <h2>Send to agent</h2>
+        <button type="button" id="cancel-send" title="Close" aria-label="Close" class="end">
+          <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <p id="summary"></p>
+      <label for="recipient">Recipient</label
+      ><select id="recipient"></select>
+      <p>File reference</p>
+      <code id="reference"></code>
+      <p id="delivery-note">
+        Sends open annotations, their screenshots, selected text edits and this file reference. The original file and
+        resolved notes stay here.
+      </p>
+      <div class="row">
+        <button id="back">Cancel</button
+        ><button class="primary end" id="confirm" disabled>
+          <svg class="ic" aria-hidden="true"><use href="#i-send"></use></svg> Confirm send
+        </button>
+      </div>
+    </dialog>
+    <dialog id="lightbox">
+      <button id="dismiss">
+        Close <svg class="ic" aria-hidden="true"><use href="#i-x"></use></svg></button
+      ><img alt="Attached screenshot" />
+    </dialog>
+    <div id="toast" role="status" hidden></div>
+  </body>
+</html>

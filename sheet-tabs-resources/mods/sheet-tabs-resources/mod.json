@@ -1,0 +1,50 @@
+{
+  "place": "none",
+  "title": "Sheet tabs + Resources",
+  "palette": [
+    {
+      "title": "Side panel: show or hide",
+      "command": "layout.toggle",
+      "args": {
+        "id": "panel"
+      },
+      "words": "close open"
+    },
+    {
+      "title": "Side panel: next view",
+      "command": "sheet-tabs-resources.panel-next"
+    },
+    {
+      "title": "Side panel: previous view",
+      "command": "sheet-tabs-resources.panel-prev"
+    },
+    {
+      "title": "Side panel: Files",
+      "command": "sheet-tabs-resources.panel-files"
+    },
+    {
+      "title": "Side panel: Changes",
+      "command": "sheet-tabs-resources.panel-changes"
+    },
+    {
+      "title": "Side panel: Resources",
+      "command": "sheet-tabs-resources.panel-resources"
+    },
+    {
+      "title": "Side panel: Preview",
+      "command": "sheet-tabs-resources.panel-preview"
+    },
+    {
+      "title": "Side panel: Agent tree",
+      "command": "sheet-tabs-resources.panel-agents-tree"
+    },
+    {
+      "title": "Side panel: Usage",
+      "command": "sheet-tabs-resources.panel-usage"
+    },
+    {
+      "title": "Side panel: Session recovery",
+      "command": "sheet-tabs-resources.panel-recovery"
+    }
+  ]
+}

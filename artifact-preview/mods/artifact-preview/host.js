@@ -1,0 +1,103 @@
+// What the view and its feeds share with the machines: running a script on one, the terminal in
+// front, and the names of things.
+import { agents, appHome, exec, focused, panes, shared, spaces, terminals } from "herdr";
+import { Buffer } from "buffer";
+import { createHash } from "crypto";
+import { boardBase, boardList, isBoardUrl, nameOf, harnessOf } from "./links.js";
+import { cacheSafe } from "./board.js";
+
+export const NAME = "artifact-preview";
+export const CACHE = `data/${NAME}`;
+export const enc = (value) => Buffer.from(String(value), "utf8").toString("base64");
+export const sha1 = (s) => String(createHash("sha1").update(s).digest("hex"));
+/** `fs/promises` here has no rename. Both paths are ones this view created. */
+export const PROMOTE_SCRIPT = `a=$(printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D); b=$(printf %s "$2" | base64 -d 2>/dev/null || printf %s "$2" | base64 -D); mv "$a" "$b"`;
+
+/** Local commands start in the app home. A remote `exec` already starts in that machine's home. */
+export function runSh(script, args, on, timeout) {
+  const opts = on ? { on, timeout } : { cwd: appHome(), timeout };
+  return exec("sh", ["-c", script, "sh", ...args], opts);
+}
+
+export function dirOf(path) {
+  const at = String(path ?? "").lastIndexOf("/");
+  return at > 0 ? path.slice(0, at) : "/";
+}
+
+const idOf = (address) => String(address ?? "").slice(String(address ?? "").lastIndexOf("/") + 1);
+const machineOf = (address) => (String(address ?? "").includes("/") ? String(address).split("/")[0] : null);
+export const boardHost = () => boardBase(shared(`${NAME}.board`));
+export const boards = () => boardList(shared(`${NAME}.board`));
+/** Where a board file is kept here while it is looked at. One name per address. */
+export const boardCachePath = (url) => `${appHome()}/${CACHE}/board/${sha1(url).slice(0, 16)}-${cacheSafe(nameOf(url))}`;
+
+/**
+ * The terminal in front, as the link records know it: its id on its machine, what runs there and
+ * where. `last` is kept when the keyboard is in a mod, which has no terminal of its own.
+ */
+export function frontTerminal(last) {
+  const f = focused();
+  const address = f?.agent ?? f?.shown ?? f?.terminal ?? (last?.space === f?.space ? last?.address : null);
+  const space = spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active);
+  if (!address) return { address: null, space: space?.id ?? null, machine: space?.machine ?? null };
+  const machine = machineOf(address) ?? space?.machine ?? null;
+  return {
+    address, terminal: idOf(address), machine, space: space?.id ?? null, spaceName: space?.name ?? null,
+    ...terminalInfo(address), live: liveTerminals(machineOf(address)), ...spaceTerminals(space),
+  };
+}
+
+/** What a terminal runs and where, from whichever list knows it. */
+function terminalInfo(address) {
+  const agent = agents().find((x) => x.address === address);
+  const term = terminals().find((x) => x.address === address);
+  const f = focused();
+  return {
+    harness: harnessOf(agent?.app, agent?.program?.key, term?.report?.app, term?.program?.key),
+    cwd: panes().find((p) => p.terminal === address)?.cwd ?? term?.cwd ?? (address === f?.terminal ? f?.cwd : null) ?? null,
+  };
+}
+
+/** Every terminal on one machine now, by id: `{ harness, cwd }`. `null` is this machine. */
+export function liveTerminals(machine) {
+  return new Map(terminals().filter((x) => (machineOf(x.address) ?? null) === (machine ?? null)).map((x) => [idOf(x.address), terminalInfo(x.address)]));
+}
+
+/** The ids of a space's terminals, and its folder: what "latest in this space" means. */
+export function spaceTerminals(space) {
+  const tabs = new Set((space?.tabs ?? []).map((tab) => tab.id));
+  const ids = new Set();
+  for (const p of panes()) if (p.terminal && tabs.has(p.tab)) ids.add(idOf(p.terminal));
+  for (const a of agents()) if (space && a.space === space.id) ids.add(idOf(a.address));
+  return { spaceTerminals: ids, spaceFolder: space?.folder ?? null };
+}
+
+/** Captures the currently focused agent/terminal as the opener when a file is dropped or picked. */
+export function focusedFrom() {
+  const f = focused();
+  if (!f) return null;
+  const terminal = f.agent ?? f.terminal ?? null;
+  if (!terminal) return null;
+  const space = spaces().find((s) => s.id === f.space);
+  return { terminal, machine: space?.machine ?? null, space: f.space ?? null, tab: f.tab ?? null };
+}
+
+/** The focused terminal's folder and machine, when nothing better is known. */
+export function where() {
+  const f = focused();
+  const space = spaces().find((s) => s.id === f?.space) ?? spaces().find((s) => s.active);
+  const cwd = f?.cwd ?? space?.folder ?? null;
+  return cwd ? { cwd, machine: space?.machine ?? null } : null;
+}
+
+/** What a copy of Preview or another mod last asked to have open. */
+export function readSharedCurrent() {
+  const cur = shared(`${NAME}.current`);
+  const target = cur?.url || cur?.path ? cur : shared(`${NAME}.open`);
+  if (!target || typeof target !== "object") return null;
+  if (target.url) {
+    if (!isBoardUrl(target.url, boards())) return null;
+    return { ...target, path: boardCachePath(target.url), machine: null };
+  }
+  return typeof target.path === "string" && target.path ? target : null;
+}

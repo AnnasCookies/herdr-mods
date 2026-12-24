@@ -1,20 +1,31 @@
-// Agent tree: live hierarchy of every agent and crew across all connected machines, showing
-// recorded parentage, crew fallbacks (when a lead ended or a session was relabelled), and
-// one-click focus or jump-to-lead. Zero `hc` subprocess calls: all data comes from live `herdr`
-// snapshots (`terminals()`, `agents()`, `spaces()`, `machines()`).
+// SPDX-License-Identifier: MIT AND Apache-2.0
+// Agent tree, from github.com/AnnasCookies/herdr-mods, under the MIT licence. The piece marked
+// in tree.js as Herdr's is under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+//
+// Agent tree: every agent and crew across all connected machines, by who started whom. Docked it
+// is a compact tree; in a window it is the agent map (mapview.js). Zero `hc` subprocess calls:
+// all data comes from live `herdr` snapshots (`terminals()`, `agents()`, `spaces()`,
+// `machines()`).
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { checking, focused, openOverlay, props, theme } from "herdr";
 import {
-  agents, checking, closeOverlay, focused, layout, machines, openOverlay, panes, props, run, spaces, terminals, theme, window,
-} from "herdr";
-import {
-  LOCAL_MACHINE, allIds, blockShown, buildForest, cleanTitle, filterForest, fmtAge, hasBlock, jumpOf, leadOf, rollup, visibleRows,
+  LOCAL_MACHINE, allIds, buildForest, cleanTitle, cursorIndex, displayNameOf, filterForest, fmtAge, leadOf,
+  keepSelection, redundantRole, rollup, stepSelection, visibleRows,
 } from "./tree.js";
+import { alpha, badge, button, chip, empty, header, iconButton, notice, onScreen, panel, section, segments, statusDot, stop, PAD, TEXT } from "./kit.js";
+import { bounded, doingOf, stateOf } from "./map.js";
+import { collect, goTo } from "./data.js";
+import { initMap, renderMap, saveMap } from "./mapview.js";
 
 const NAME = "agent-tree";
 const ASSETS = `mods/${NAME}`;
 const MAX_ROWS = 500;
-const WIDE_PX = 380;
+const NEEDS_SHOWN = 5;
+const WIDE_PX = 340;
+const ROW_PX = 28;
+const ROW_TWO_LINE_PX = 40;
+const INDENT = 16;
 const AGE_TICK_MS = 30000;
 const PRUNE_MS = 30 * 86400000;
 const MODES = [
@@ -26,18 +37,6 @@ const MODES = [
 const KEY_COLLAPSED = "agentTree.collapsed";
 const KEY_MODE = "agentTree.mode";
 const KEY_MACHINE = "agentTree.machine";
-
-/** Whether this copy is visible on screen (overlay window, focused pane tab, or shown layout block). */
-function shown() {
-  const p = props();
-  if (p?.overlay) return true;
-  const me = p?.pane ? panes().find((x) => x.pane === p.pane) : null;
-  if (me) return me.tab === focused()?.tab;
-  const root = layout();
-  if (hasBlock(root, NAME)) return blockShown(root, NAME);
-  const mine = panes().filter((x) => x.mod === NAME);
-  return mine.length ? mine.some((x) => x.tab === focused()?.tab) : true;
-}
 
 /** Reads `agentTree.collapsed` fresh from localStorage as `{ [id]: lastSeenMs }`. */
 function readCollapsedStore() {
@@ -98,82 +97,54 @@ function appIcon(node, size, t) {
     : image(p.icon).size(size).flex_none();
 }
 
-// The status mark is Herdr's own, from its shipped agents list (herdrdev/herdr-app,
-// mods/sheet-side/agents.js, `mark`), under the Apache License 2.0. Changed here: layout only.
-function mark(t, status, compact = false) {
+function mark(t, status) {
   if (status === "blocked") {
-    return h_flex().h(18).px(compact ? 4 : 6).flex_none().items_center().justify_center().rounded(5)
-      .bg(`${t.blocked}26`).text_color(t.blocked).text_size(10.5).font_semibold()
-      .child(compact ? "!" : "Needs you");
+    return div().h(17).px(6).flex().flex_none().items_center().rounded(5).bg(alpha(t.blocked, 0.16))
+      .text_color(t.blocked).text_size(TEXT.micro).font_semibold().child("Needs you");
   }
-  const slot = h_flex().w(14).flex_none().items_center().justify_center();
-  if (status === "working") {
-    return slot.child(svg("mods/workspace-chrome/spinner.svg").size(12).text_color(t.working).spin(900));
-  }
-  const dot = div().size(7).rounded_full();
-  if (status === "idle") return slot.child(dot.border(1.5).border_color(t.idle ?? t.dim));
-  return status === "done" ? slot.child(dot.bg(t.done)) : slot;
+  return status ? statusDot(t, status) : div().size(14).flex_none();
 }
 
-/** Renders one indent-guide cell: solid line for parent edges, dotted/dim line for crew edges. */
-function guideCell(glyph, isCrew, t) {
-  const slot = div().w(12).h_full().flex_none().relative();
+/**
+ * One indent-guide cell: a solid line for a recorded parent, dots for a link worked out from
+ * labels. It has the row's own height, given in px, so a guide joins the rows above and below it
+ * whether the row has one line or two; rows touch, so there is no gap to bridge. The line sits
+ * under the parent's chevron, and a branch with no chevron after it reaches on to the icon.
+ */
+function guideCell(glyph, isCrew, rowH, reach, t) {
+  const slot = div().w(INDENT).h(rowH).flex_none().relative();
   if (!glyph) return slot;
+  const x = 6;
+  const mid = Math.round(rowH / 2);
+  const end = INDENT + reach;
+  const through = glyph === "\u2502" || glyph === "\u251c"; // the guide carries on to the next row
+  const branch = glyph === "\u2514" || glyph === "\u251c"; // this row hangs off the guide
   if (!isCrew) {
-    return slot.child(
-      div().self_start().w(10).h(glyph === "│" ? 28 : 16).ml(3)
-        .border_l(1.5).border_color(t.input)
-        .when(glyph === "└" || glyph === "├", (el) => el.border_b(1.5).rounded_bl(5))
-        .when(glyph === "├", (el) => el.child(div().w(1.5).h(12).mt(14).ml(-1.5).bg(t.input))),
-    );
+    // No two pieces overlap: the theme's line colour can be translucent, and a doubled stretch
+    // would show. So a row that the guide passes draws its branch square and carries on below
+    // it, and only the last row of a run turns the corner.
+    const bar = (top, height) => div().absolute().left(x).top(top).w(1.5).h(height).bg(t.input);
+    const elbow = div().absolute().left(x).top(0).w(end - x).h(mid + 1).border_l(1.5).border_b(1.5).border_color(t.input);
+    if (glyph === "\u2502") return slot.child(bar(0, rowH));
+    if (glyph === "\u251c") return slot.child(elbow).child(bar(mid + 1, rowH - mid - 1));
+    return slot.child(elbow.rounded_bl(5));
   }
-  // Dotted vertical guide + dim connector for crew-label fallback edges.
-  const dot = () => div().size(2).rounded_full().bg(t.dim);
-  return slot.child(
-    h_flex().h_full().items_center().pl(3)
-      .child(
-        v_flex().h_full().justify_center().gap(3)
-          .child(dot())
-          .child(dot())
-          .when(glyph === "│" || glyph === "├", (el) => el.child(dot()).child(dot())),
-      )
-      .when(glyph === "└" || glyph === "├", (el) => el.child(h_flex().gap(2).ml(2).child(dot()).child(dot()))),
-  );
+  // Dots every 5px, placed so that one sits on the row's middle, where the branch leaves.
+  const dot = (left, top) => div().absolute().left(left).top(top).size(2).rounded_full().bg(t.dim);
+  const dots = [];
+  for (let y = (mid - 1) % 5; y < (through ? rowH : mid); y += 5) dots.push(dot(x, y));
+  if (branch) for (let left = x + 5; left < end; left += 5) dots.push(dot(left, mid - 1));
+  return slot.children(dots);
 }
 
-/** Copies only plain fields from live Herdr snapshots so `tree.js` stays pure. */
-function snapshotTerminals() {
-  return terminals().map((term) => ({
-    address: term.address,
-    name: term.name ?? null,
-    parent: term.parent ?? null,
-    labels: term.labels ? { ...term.labels } : {},
-    state: term.state,
-    status: term.status ?? null,
-    report: term.report ?? null,
-    program: term.program ? { ...term.program } : null,
-    title: term.title ?? "",
-    template: term.template ?? null,
-    created_ms: term.created_ms ?? null,
-  }));
+/** Whether this copy draws the map: a window, or a pane or block that asks for it. */
+function asMap(p) {
+  return p?.view === "map" || (Boolean(p?.overlay) && p?.view !== "tree");
 }
 
-function snapshotAgents() {
-  return agents().map((a) => ({
-    address: a.address,
-    pane: a.pane ?? null,
-    space: a.space ?? null,
-    space_name: a.space_name ?? null,
-    tab: a.tab ?? null,
-    tab_name: a.tab_name ?? null,
-    status: a.status ?? null,
-    since: a.since ?? null,
-    program: a.program ? { ...a.program } : null,
-    title: a.title ?? "",
-    pane_name: a.pane_name ?? null,
-    pinned: Boolean(a.pinned),
-    focused: Boolean(a.focused),
-  }));
+/** Opens the map in its own window. It sizes itself, so it can be dragged larger or smaller. */
+function openMap() {
+  openOverlay({ mod: NAME, kind: "window", key: "agent-map", props: { view: "map" } });
 }
 
 export default class AgentTree extends View {
@@ -181,22 +152,24 @@ export default class AgentTree extends View {
     this.width = 420;
     this.hovered = null;
     this.selectedId = null;
-    this.machineMenuOpen = false;
-    this.searchFocused = false;
+    this.lastFocus = null;
     this.lastPrunedAt = 0;
     this.mode = readMode();
     this.machine = readMachine();
     this.focus = cx.focus_handle();
-    this.search = InputState.new({ placeholder: "Search agents, crews, roles, tabs…" });
+    this.search = InputState.new({ placeholder: "Search  ( / )" });
     this.search.on("change", (_e, cx) => cx.notify());
-    this.search.on("focus", (_e, cx) => { this.searchFocused = true; cx.notify(); });
-    this.search.on("blur", (_e, cx) => { this.searchFocused = false; cx.notify(); });
+    this.map = asMap(props()) ? initMap(cx) : null;
 
     if (checking()) return;
     // Update relative ages every 30 s only while this window and view are visible.
     cx.timer.every(AGE_TICK_MS, (cx) => {
-      if (window()?.visible && shown()) cx.notify();
+      if (onScreen(NAME)) cx.notify();
     });
+  }
+
+  close() {
+    if (this.map && !checking()) saveMap(this.map);
   }
 
   /** Merges a single node's collapsed toggle with the freshest localStorage copy. */
@@ -229,7 +202,6 @@ export default class AgentTree extends View {
 
   setMachine(machine, cx) {
     this.machine = machine;
-    this.machineMenuOpen = false;
     if (!checking()) {
       try {
         const encoded = encodeMachine(machine);
@@ -261,148 +233,108 @@ export default class AgentTree extends View {
   }
 
   runJump(node, cx, searching = false) {
-    const j = jumpOf(node);
-    if (!j) {
-      if (!searching && node?.children?.length > 0) this.toggleCollapsed(node.id, cx);
-      return;
-    }
-    run(j.command, j.args);
+    if (!goTo(node) && !searching && node?.children?.length > 0) this.toggleCollapsed(node.id, cx);
   }
 
-  machineNames() {
-    const names = [];
-    for (const m of machines()) if (m?.name && !names.includes(m.name)) names.push(m.name);
-    for (const s of spaces()) if (s?.machine && !names.includes(s.machine)) names.push(s.machine);
-    return names;
-  }
-
-  button(t, id, label, action, tip = null, disabled = false) {
-    return div().id(id).px(7).h(22).flex().items_center().flex_none().rounded(6).text_size(11.5)
-      .text_color(disabled ? t.dim : t.muted).bg(t.chrome)
-      .when(Boolean(tip), (el) => el.tooltip(tip))
-      .when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => action(cx)))
-      .child(label);
-  }
-
-  chip(t, id, label, active, action) {
-    return div().id(id).px(7).h(20).flex().items_center().flex_none().rounded(10).text_size(11).cursor_pointer()
-      .border_1().border_color(active ? t.accent : t.border).bg(active ? t.selected : t.surface)
-      .text_color(active ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => action(cx))
-      .child(label);
-  }
-
-  renderRow(entry, t, byId, collapsed, now, wide, focusedTerm, searching) {
-    const { node, guides } = entry;
+  renderRow(entry, t, byId, collapsed, now, wide, litId, searching, rootMachine) {
+    const { node, guides, kinds } = entry;
     const isFolded = collapsed.has(node.id);
     const hasKids = node.children.length > 0;
     const lead = leadOf(node, byId);
     const isRootLead = lead === null && node.kind !== "crew" && hasKids;
-    const isSelected = this.selectedId === node.id || node.focused || (focusedTerm && node.id === focusedTerm);
+    // One row is lit, and it is the row the keys act on.
+    const isSelected = node.id === litId;
     const isHovered = this.hovered === node.id;
-    const displayName =
-      node.kind === "crew"
-        ? `crew ${node.name}`
-        : node.name || node.role || node.program?.name || node.id;
-    const cleaned = cleanTitle(node.title);
-    const showTitle = Boolean(cleaned) && cleaned !== displayName && cleaned !== node.id;
-    const place = [node.spaceName, node.tabName].filter(Boolean).join("/");
-    const secondary = [showTitle ? cleaned : null, place || null].filter(Boolean).join(" · ");
+    const displayName = bounded(displayNameOf(node), 60);
+    const doing = node.kind === "crew" ? "" : doingOf(node);
+    const place = bounded([node.spaceName, node.tabName].filter(Boolean).join(" / "), 60);
+    // A helper with no pane has no place; a root says where it is, the rows under it need not.
+    const secondary = [doing || null, entry.depth === 0 ? place || null : null].filter(Boolean).join(" \u00b7 ");
     const twoLine = wide && Boolean(secondary);
-    const showLeadBtn = Boolean(lead) && (isHovered || node.status === "blocked");
+    const rowH = twoLine ? ROW_TWO_LINE_PX : ROW_PX;
+    const showLeadBtn = Boolean(lead) && lead.kind !== "crew" && (isHovered || node.status === "blocked");
     const rolledStatus = isFolded && hasKids ? rollup(node) : node.status;
     const pic = appIcon(node, 14, t);
     const ageText = fmtAge(node.since, now);
-    const isCrewEdge = node.edge === "crew";
+    const isLead = isRootLead || node.role === "lead";
+    const tag = isLead ? "lead" : node.role && !redundantRole(displayName, node.role) ? bounded(node.role, 20) : null;
+    const quiet = node.status === "idle" && !isSelected && !isLead;
 
-    return h_flex().id(`at-row-${node.id}`).flex_none().h(twoLine ? 38 : 28).px(6).gap(4).items_center().rounded(6)
+    return h_flex().id(`at-row-${node.id}`).flex_none().h(rowH).px(6).items_center().rounded(6)
       .cursor_pointer()
       .when(isSelected, (el) => el.bg(t.selected))
       .hover((s) => s.bg(t.hover))
-      .tooltip([node.id, node.role, node.run ? `run: ${node.run}` : null, place || null, showTitle ? cleaned : null].filter(Boolean).join(" · "))
+      .tooltip(bounded([node.id, node.role, node.run ? `run: ${node.run}` : null, place || null, doing || null].filter(Boolean).join(" \u00b7 "), 200))
       .on_hover((over, cx) => {
         if (over) this.hovered = node.id;
         else if (this.hovered === node.id) this.hovered = null;
         cx.notify();
       })
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_down("left", stop)
       .on_click((_e, cx) => {
         this.selectedId = node.id;
         this.focus.focus();
         this.runJump(node, cx, searching);
         cx.notify();
       })
-      .children(guides.map((g, idx) => guideCell(g, isCrewEdge && idx === guides.length - 1, t)))
+      .children(guides.map((g, idx) => guideCell(g, kinds[idx] === "crew", rowH, hasKids || idx < guides.length - 1 ? 0 : 12, t)))
       .child(
         div().id(`at-chev-${node.id}`).w(14).h(20).flex().items_center().justify_center().flex_none()
           .when(hasKids && !searching, (el) => el.rounded(4).hover((s) => s.bg(t.hover))
-            .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+            .on_mouse_down("left", stop)
             .on_click((_e, cx) => { cx.stop_propagation(); this.toggleCollapsed(node.id, cx); })
             .child(svg(`mods/workspace-chrome/chevron-${isFolded ? "right" : "down"}.svg`).size(11).text_color(t.dim)))
           .when(hasKids && searching, (el) => el.tooltip("Expanded while searching")
             .child(svg("mods/workspace-chrome/chevron-down.svg").size(11).text_color(t.dim))),
       )
-      .when(Boolean(pic), (el) => el.child(div().flex_none().mr(2).child(pic)))
+      .when(Boolean(pic), (el) => el.child(div().flex_none().ml(4).child(pic)))
       .child(
-        v_flex().flex_1().min_w(0).justify_center()
+        v_flex().flex_1().min_w(0).ml(7).justify_center()
           .child(
-            h_flex().gap(5).items_center().min_w(0)
+            h_flex().gap(6).items_center().min_w(0)
               .child(
-                div().min_w(0).truncate().text_size(12)
-                  .text_color(node.status === "idle" && !isSelected ? t.muted : t.foreground)
-                  .when(node.kind === "crew" || isRootLead || node.role === "lead", (el) => el.font_semibold())
+                div().min_w(0).truncate().text_size(TEXT.body)
+                  .text_color(quiet ? t.muted : t.foreground)
+                  .when(node.kind === "crew" || isLead, (el) => el.font_semibold())
                   .child(displayName),
               )
-              .when(Boolean(node.role), (el) => el.child(
-                div().px(5).h(15).flex().items_center().flex_none().rounded(4)
-                  .bg(t.raised).text_size(10).text_color(t.muted).child(node.role),
-              ))
-              .when(isRootLead && node.role !== "lead", (el) => el.child(
-                div().px(5).h(15).flex().items_center().flex_none().rounded(4)
-                  .bg(t.raised).text_size(10).text_color(t.accent).child("lead"),
-              ))
+              .when(Boolean(tag), (el) => el.child(badge(t, tag, isLead ? t.accent : t.muted)))
               .when(node.kind === "crew", (el) => el.child(
-                div().flex_none().text_size(10.5).text_color(t.dim).child("(lead gone)"),
+                div().flex_none().text_size(TEXT.micro).text_color(t.dim).child("lead ended"),
               ))
               .when(node.edge === "orphan", (el) => el.child(
-                div().px(5).h(15).flex().items_center().flex_none().rounded(4)
-                  .bg(t.raised).text_size(10).text_color(t.dim).child("parent ended"),
+                div().flex_none().text_size(TEXT.micro).text_color(t.dim).child("parent ended"),
               ))
-              .when(Boolean(node.machine), (el) => el.child(
-                div().flex_none().text_size(10).text_color(t.dim).child(node.machine),
-              ))
-              .when(!twoLine && Boolean(place), (el) => el.child(
-                div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(place),
+              .when((node.machine ?? null) !== rootMachine, (el) => el.child(
+                div().flex_none().text_size(TEXT.micro).text_color(t.dim).child(bounded(node.machine ?? "this computer", 24)),
               )),
           )
           .when(twoLine, (el) => el.child(
-            div().min_w(0).truncate().text_size(10.5).text_color(t.dim).child(secondary),
+            div().min_w(0).truncate().text_size(TEXT.micro).text_color(t.dim).child(secondary),
           )),
       )
       .when(showLeadBtn, (el) => el.child(
-        h_flex().id(`at-lead-${node.id}`).h(20).px(5).gap(3).flex_none().items_center().rounded(5)
-          .bg(t.chrome).text_color(t.muted).cursor_pointer()
+        h_flex().id(`at-lead-${node.id}`).h(20).px(5).mr(4).gap(3).flex_none().items_center().rounded(5)
+          .bg(t.raised).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.selected).text_color(t.foreground))
-          .tooltip(`Jump to lead (${lead.name || lead.id})`)
-          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .tooltip(bounded(`Jump to lead (${displayNameOf(lead)})`, 80))
+          .accessibility_label("Jump to lead")
+          .on_mouse_down("left", stop)
           .on_click((_e, cx) => { cx.stop_propagation(); this.runJump(lead, cx); })
-          .child(svg(`${ASSETS}/lead.svg`).size(11))
-          .when(wide, (btn) => btn.child(div().text_size(10.5).child("lead"))),
+          .child(svg(`${ASSETS}/lead.svg`).size(11)),
       ))
       .when(isFolded && hasKids, (el) => el.child(
-        div().flex_none().px(4).text_size(10.5).text_color(t.dim).child(String(node.children.length)),
+        div().flex_none().px(4).text_size(TEXT.micro).text_color(t.dim).child(`+${node.children.length}`),
       ))
       .when(Boolean(ageText) && !showLeadBtn, (el) => el.child(
-        div().flex_none().text_size(10.5).text_color(t.dim).child(ageText),
+        div().flex_none().pl(4).pr(6).text_size(TEXT.micro).text_color(t.dim).child(ageText),
       ))
-      .child(mark(t, rolledStatus, !wide));
+      .child(mark(t, rolledStatus));
   }
 
-  handleKey(event, rows, byId, collapsed, searching, cx) {
-    if (this.searchFocused) {
+  handleKey(event, rows, byId, collapsed, searching, focusedTerm, cx) {
+    // Anything but the panel itself holding the keyboard is the search field.
+    if (!this.focus.is_focused()) {
       if (event.key === "escape") {
         this.search.blur();
         this.focus.focus();
@@ -417,19 +349,35 @@ export default class AgentTree extends View {
       cx.notify();
       return;
     }
+    if (event.key === "m") {
+      openMap();
+      cx.stop_propagation();
+      return;
+    }
     if (!rows.length) return;
-    const idx = Math.max(0, rows.findIndex((r) => r.node.id === this.selectedId));
-    const current = rows[idx]?.node ?? rows[0].node;
 
     if (event.key === "down" || event.key === "j") {
-      const next = rows[Math.min(rows.length - 1, idx + 1)];
-      if (next) { this.selectedId = next.node.id; cx.stop_propagation(); cx.notify(); }
-    } else if (event.key === "up" || event.key === "k") {
-      const prev = rows[Math.max(0, idx - 1)];
-      if (prev) { this.selectedId = prev.node.id; cx.stop_propagation(); cx.notify(); }
-    } else if (event.key === "enter") {
+      this.selectedId = stepSelection(rows, this.selectedId, 1, focusedTerm);
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
+    if (event.key === "up" || event.key === "k") {
+      this.selectedId = stepSelection(rows, this.selectedId, -1, focusedTerm);
+      cx.stop_propagation();
+      cx.notify();
+      return;
+    }
+
+    // The other keys act on the lit row. With none lit there is nothing for them to act on.
+    const at = cursorIndex(rows, this.selectedId, focusedTerm);
+    if (at < 0) return;
+    const current = rows[at].node;
+    if (event.key === "enter") {
+      this.selectedId = current.id;
       this.runJump(current, cx, searching);
       cx.stop_propagation();
+      cx.notify();
     } else if (event.key === "l") {
       const lead = leadOf(current, byId);
       if (lead) { this.runJump(lead, cx, searching); cx.stop_propagation(); }
@@ -446,11 +394,34 @@ export default class AgentTree extends View {
     }
   }
 
+  /** What is waiting on the person, ahead of everything else. */
+  renderNeeds(t, waiting, now) {
+    return v_flex().id("at-needs").flex_none().mx(8).mt(4).mb(2).py(4).rounded(8).bg(alpha(t.blocked, 0.09))
+      .child(h_flex().flex_none().h(20).px(8).gap(6).items_center().text_size(TEXT.small).font_semibold().text_color(t.blocked)
+        .child(`Needs you ${waiting.length}`))
+      .children(waiting.slice(0, NEEDS_SHOWN).map((node) => {
+        const about = doingOf(node) || [node.spaceName, node.tabName].filter(Boolean).join(" / ");
+        return h_flex().id(`at-need-${node.id}`).flex_none().h(26).mx(2).px(6).gap(7).items_center().rounded(6).cursor_pointer()
+          .hover((s) => s.bg(alpha(t.blocked, 0.14)))
+          .tooltip(bounded(`Go to ${displayNameOf(node)} \u00b7 ${node.id}`, 100))
+          .on_mouse_down("left", stop)
+          .on_click((_e, cx) => { cx.stop_propagation(); this.runJump(node, cx); })
+          .children([appIcon(node, 13, t)].filter(Boolean))
+          .child(div().flex_none().max_w(150).truncate().text_size(TEXT.body).font_medium().child(bounded(displayNameOf(node), 40)))
+          .child(div().flex_1().min_w(0).truncate().text_size(TEXT.micro).text_color(t.muted).child(bounded([node.machine, about].filter(Boolean).join(" \u00b7 "), 80)))
+          .child(div().flex_none().text_size(TEXT.micro).text_color(t.dim).child(fmtAge(node.statusSince ?? node.since, now)));
+      }))
+      .when(waiting.length > NEEDS_SHOWN, (el) => el.child(div().flex_none().px(8).pt(2).text_size(TEXT.micro).text_color(t.muted)
+        .child(`and ${waiting.length - NEEDS_SHOWN} more in the tree below`)));
+  }
+
   render(cx) {
+    if (this.map) return renderMap(this.map, cx);
     const t = theme();
     const now = Date.now();
-    const machineList = this.machineNames();
-    const rawForest = buildForest(snapshotTerminals(), snapshotAgents(), { machines: machineList });
+    const data = collect();
+    const machineList = data.names;
+    const rawForest = data.forest;
     this.pruneCollapsed(new Set(rawForest.byId.keys()), now);
 
     const query = this.search.value().trim();
@@ -464,106 +435,103 @@ export default class AgentTree extends View {
     const rows = overflow > 0 ? allRows.slice(0, MAX_ROWS) : allRows;
 
     const wide = this.width >= WIDE_PX;
-    const focusedTerm = focused()?.terminal ?? null;
-    const isOverlay = Boolean(props()?.overlay);
+    // When this panel itself holds Herdr's focus, as a copy docked in a pane does, Herdr names
+    // no terminal. That is not a move to another terminal: the last one named still counts.
+    const focusedTerm = focused()?.terminal ?? this.lastFocus;
+    // A selection lasts until Herdr's focus moves to another terminal or its row is no longer
+    // shown; then the lit row follows the focused terminal again.
+    this.selectedId = keepSelection(rows, this.selectedId, this.lastFocus, focusedTerm);
+    this.lastFocus = focusedTerm;
+    const lit = cursorIndex(rows, this.selectedId, focusedTerm);
+    const litId = lit >= 0 ? rows[lit].node.id : null;
     const expandableIds = allIds(filtered);
+    const allFolded = expandableIds.size > 0 && [...expandableIds].every((id) => collapsed.has(id));
+
+    const everyone = [...rawForest.byId.values()].filter((node) => node.kind === "agent");
+    const waiting = everyone.filter((node) => stateOf(node) === "blocked")
+      .sort((a, b) => (a.statusSince ?? a.since ?? 0) - (b.statusSince ?? b.since ?? 0));
 
     // Group rows by root machine heading (this computer first, then machines() order as built).
     const renderedItems = [];
     let lastMachine = Symbol("init");
+    let rootMachine = null;
     const showMachineHeaders = machineList.length > 0 || rows.some((r) => r.node.machine !== null);
     let headerIdx = 0;
     for (const entry of rows) {
       const m = entry.node.machine ?? null;
+      if (entry.depth === 0) rootMachine = m;
       if (showMachineHeaders && entry.depth === 0 && m !== lastMachine) {
         lastMachine = m;
         const headerKey = m === null ? "local" : `remote-${m}`;
-        renderedItems.push(
-          div().id(`at-m-${headerKey}-${headerIdx++}`).flex_none().px(8).pt(renderedItems.length ? 8 : 2).pb(2)
-            .text_size(10.5).font_semibold().text_color(t.dim)
-            .child(m ?? "this computer"),
-        );
+        renderedItems.push(section(t, `at-m-${headerKey}-${headerIdx++}`, bounded(m ?? "this computer", 40),
+          data.down.includes(m) ? "not answering" : null).mx(-6));
       }
-      renderedItems.push(this.renderRow(entry, t, filtered.byId, collapsed, now, wide, focusedTerm, searching));
+      renderedItems.push(this.renderRow(entry, t, filtered.byId, collapsed, now, wide, litId, searching, rootMachine));
     }
 
-    const machineLabel =
-      this.machine === null ? "All machines" : this.machine === LOCAL_MACHINE ? "This computer" : this.machine;
-    const emptyText =
-      rawForest.roots.length === 0
-        ? "No live agents."
-        : "Nothing matches the current filter.";
-
-    return v_flex().id("agent-tree").size_full().min_h(0).overflow_hidden().bg(t.surface).text_color(t.foreground)
+    const nothing = rawForest.roots.length === 0;
+    const root = panel(t, "agent-tree")
       .track_focus(this.focus)
-      .on_key_down((event, cx) => this.handleKey(event, rows, filtered.byId, collapsed, searching, cx))
+      .on_key_down((event, cx) => this.handleKey(event, rows, filtered.byId, collapsed, searching, focusedTerm, cx))
       .on_size_change((size, cx) => {
         if (Math.abs(size.width - this.width) >= 1) { this.width = size.width; cx.notify(); }
       })
+      .child(header(t, {
+        name: NAME,
+        title: "Agent tree",
+        note: everyone.length ? `${everyone.length} agent${everyone.length === 1 ? "" : "s"}` : null,
+        popOut: null,
+        actions: [button(t, "at-map", "Open map", () => openMap(), { strong: true, icon: `${ASSETS}/map.svg`, tip: "Draw every agent as a chart in its own window (M)" })],
+      }))
+      .children(data.down.map((name) => notice(t, `at-down-${name}`,
+        bounded(`${name} is not answering. Its agents may be missing or out of date.`, 120))))
+      .when(waiting.length > 0, (el) => el.child(this.renderNeeds(t, waiting, now)));
+
+    if (nothing) {
+      return root.child(empty(t, { icon: `${ASSETS}/panel.svg`, title: "No agents running", hint: "Start an agent in any space and it appears here." }));
+    }
+
+    return root
       .child(
-        h_flex().flex_none().h(34).px(10).gap(6).items_center().border_b(1).border_color(t.border)
-          .child(svg(`${ASSETS}/panel.svg`).size(14).flex_none().text_color(t.muted))
-          .child(div().flex_1().text_size(13).font_semibold().child("Agent tree"))
-          .when(!isOverlay, (el) => el.child(
-            this.button(
-              t,
-              "at-popout",
-              "⤢",
-              () => openOverlay({ mod: NAME, kind: "window", key: NAME, width: 460, height: 680 }),
-              "Pop out window",
-            ),
-          ))
-          .when(isOverlay, (el) => el.child(
-            this.button(t, "at-close", "×", () => closeOverlay(props().overlay), "Close"),
-          )),
-      )
-      .child(
-        v_flex().flex_none().px(10).py(6).gap(6).border_b(1).border_color(t.border)
+        v_flex().flex_none().px(PAD - 6).py(6).gap(6)
           .child(
             h_flex().gap(6).items_center()
               .child(
-                div().id("at-search").flex_1().min_w(0).h(26).px(8).flex().items_center().rounded(6).border_1()
+                div().id("at-search").flex_1().min_w(0).h(26).px(8).flex().items_center().gap(6).rounded(7).border_1()
                   .border_color(query ? t.accent : t.border).bg(t.raised).cursor_text()
                   .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.search.focus(); })
-                  .child(Input.new(this.search).flex_1().h_full().text_size(12).text_color(t.foreground)),
+                  .child(svg("mods/workspace-chrome/search.svg").size(12).flex_none().text_color(t.dim))
+                  .child(Input.new(this.search).flex_1().h_full().text_size(TEXT.body).text_color(t.foreground)),
               )
               .when(Boolean(query), (el) => el.child(
-                this.button(t, "at-clear", "Clear", (cx) => { this.search.set_value(""); cx.notify(); }),
+                iconButton(t, "at-clear", "x", "Clear the search", (cx) => { this.search.set_value(""); cx.notify(); }),
               )),
           )
           .child(
             h_flex().gap(4).items_center().flex_wrap()
-              .children(MODES.map(([id, label]) => this.chip(t, `at-mode-${id}`, label, this.mode === id, (cx) => this.setMode(id, cx))))
+              .child(segments(t, "at-mode", MODES, this.mode, (id, cx) => this.setMode(id, cx)))
               .child(div().flex_1())
-              .child(
-                this.button(t, "at-machine-btn", `${machineLabel} ▾`, (cx) => {
-                  this.machineMenuOpen = !this.machineMenuOpen;
-                  cx.notify();
-                }, "Filter by machine"),
-              )
-              .child(this.button(t, "at-expand", "⊞", (cx) => this.setCollapsedBulk(expandableIds, false, cx), searching ? "Expanded while searching" : "Expand all", searching))
-              .child(this.button(t, "at-collapse", "⊟", (cx) => this.setCollapsedBulk(expandableIds, true, cx), searching ? "Folding paused while searching" : "Collapse all", searching)),
+              .child(iconButton(t, "at-fold", `${ASSETS}/${allFolded ? "unfold" : "fold"}.svg`,
+                searching ? "Folding paused while searching" : allFolded ? "Unfold all" : "Fold all",
+                (cx) => this.setCollapsedBulk(expandableIds, !allFolded, cx), { disabled: searching })),
           )
-          .when(this.machineMenuOpen, (el) => el.child(
-            h_flex().gap(4).items_center().flex_wrap()
-              .child(this.chip(t, "at-m-pick-all", "All", this.machine === null, (cx) => this.setMachine(null, cx)))
-              .child(this.chip(t, "at-m-pick-local", "This computer", this.machine === LOCAL_MACHINE, (cx) => this.setMachine(LOCAL_MACHINE, cx)))
-              .children(machineList.map((m) => this.chip(t, `at-m-pick-remote-${m}`, m, this.machine === m, (cx) => this.setMachine(m, cx)))),
+          // One machine needs no filter; a remembered one that is gone must still be clearable.
+          .when(machineList.length > 0 || this.machine !== null, (el) => el.child(
+            h_flex().gap(2).items_center().flex_wrap()
+              .child(chip(t, "at-m-pick-all", "All machines", this.machine === null, (cx) => this.setMachine(null, cx)))
+              .child(chip(t, "at-m-pick-local", "This computer", this.machine === LOCAL_MACHINE, (cx) => this.setMachine(LOCAL_MACHINE, cx)))
+              .children(machineList.map((m) => chip(t, `at-m-pick-remote-${m}`, bounded(m, 24), this.machine === m, (cx) => this.setMachine(m, cx)))),
           )),
       )
       .child(
-        v_flex().id("at-rows").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(1)
+        v_flex().id("at-rows").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(6)
           .when(rows.length === 0, (el) => el.child(
-            div().p(10).text_size(12).text_color(t.dim).child(emptyText),
+            div().p(10).text_size(TEXT.body).text_color(t.dim).child("Nothing matches. Clear the search or choose All."),
           ))
           .children(renderedItems)
           .when(overflow > 0, (el) => el.child(
-            div().px(8).py(6).text_size(11).text_color(t.dim).child(`${overflow} more — narrow the filter`),
+            div().flex_none().px(8).py(6).text_size(TEXT.small).text_color(t.dim).child(`${overflow} more: narrow the filter`),
           )),
-      )
-      .child(
-        div().flex_none().px(10).py(5).border_t(1).border_color(t.border).text_size(10).text_color(t.dim)
-          .child("Enter focus · l jump to lead · ←/→ fold · / search · solid = parent, dotted = crew"),
       );
   }
 }

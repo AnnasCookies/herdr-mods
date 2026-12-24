@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Usage",
+  "overlay": { "kind": "window", "key": "usage-view", "width": 640, "height": 580 },
+  "palette": [
+    {
+      "title": "Provider usage & quota",
+      "command": "mod.open",
+      "args": { "name": "usage-view" },
+      "words": "usage quota headroom claude openai codex gemini grok reset pace"
+    }
+  ]
+}

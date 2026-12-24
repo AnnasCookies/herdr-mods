@@ -1,25 +1,17 @@
-# Third-party code
+# Third-party code and artwork
 
-## Herdr (`herdrdev/herdr-app`)
+## Herdr
 
-Licensed under the Apache License, Version 2.0. A copy is in
-[LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt).
+[Herdr desktop app](https://github.com/herdrdev/herdr-app) by the Herdr authors, under the [Apache License 2.0](LICENSES/Apache-2.0.txt). The following files use or adapt shipped code.
 
-Agent tree follows Herdr's shipped agents list (`mods/sheet-side/agents.js`) so that the two
-read alike. Three pieces come from that file. Each carries a comment where it stands, saying
-where it is from and what was changed:
+- **Agent tree** follows the shipped agents list in `mods/sheet-side/agents.js`. In `tree.js`, `CLEAN_TITLE_RE` extracts the expression from `clean` and `fmtAge` adapts `age` to take two times. In `main.js`, `mark` adapts the status indicator. The source marks these portions.
+- **Sheet tabs and side panel** adapts `mods/sheet-tabs/main.js` from Herdr 0.1.21. It uses the local panel controller, adds the selector and strip, and points its asset references to this mod. The shipped `sidebar.js`, `foot-left.svg`, `foot-right.svg` and `preview.svg` accompany it. The example layout adapts the shipped main layout with a new tab bar, panel stack, link handler and panel settings.
+- **Compact tabs** adapts the shipped `mods/tabs/main.js` from Herdr 0.1.10. It adds a Resources button and per-space panel selection.
 
-- `agent-tree/mods/agent-tree/tree.js`, `CLEAN_TITLE_RE`: the expression that strips status
-  glyphs from a title, taken as it is from `clean`; named and exported here.
-- `agent-tree/mods/agent-tree/tree.js`, `fmtAge`: adapted from `age`; it takes the start time and
-  the clock, not a duration.
-- `agent-tree/mods/agent-tree/main.js`, `mark`: the status mark, taken with its layout changed
-  only.
+Herdr draws its own program icons and shipped controls from the installed application at runtime. Those runtime assets stay with the app. Screenshots show Herdr with example data.
 
-Their copyright belongs to Herdr's authors. On 2026-12-22 the upstream file carried no
-copyright line of its own and the repository had no NOTICE file, so there is none to repeat
-here.
+## Icons
 
-Agent tree also draws three icons that belong to Herdr's shipped `workspace-chrome` mod
-(`spinner.svg`, `chevron-right.svg`, `chevron-down.svg`). They are read from the app at run
-time and are not copied into this repository.
+The bundled line icons include designs based on [Lucide and Feather](https://lucide.dev/license). See [the ISC and MIT notices](LICENSES/Lucide.txt). Copies of the notices accompany each installable folder.
+
+The toolbar symbols in `artifact-preview/mods/artifact-preview/annotation.html` come from the Lucide 1.88.0 icon data. The line geometry is unchanged.

@@ -1,3 +1,7 @@
+// SPDX-License-Identifier: MIT AND Apache-2.0
+// Agent tree, from github.com/AnnasCookies/herdr-mods, under the MIT licence. The pieces marked
+// below as Herdr's are under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+//
 // Pure hierarchy logic for the agent-tree Herdr mod. No imports from "herdr" or "gpui-*",
 // so Bun can test every edge case directly without a running desktop window.
 
@@ -28,8 +32,8 @@ export function qualify(ref, address) {
 }
 
 // The expression is Herdr's own, from its shipped agents list (herdrdev/herdr-app,
-// mods/sheet-side/agents.js, `clean`), under the Apache License 2.0. Changed here: it is named and
-// exported, so that a title reads the same in both lists.
+// mods/sheet-side/agents.js, `clean`), under the Apache License 2.0. Changed here: it has a name,
+// and `cleanTitle` below is exported, so that a title reads the same in both lists.
 const CLEAN_TITLE_RE =
   /^(?:\[ [!.] \] |[✋⏳]\uFE0F?(?=\s)|(?!(?:\p{Emoji}\uFE0F|[#*]\u20E3))[^\p{L}\p{N}\p{Ps}\p{Pi}\p{Emoji_Presentation}])+/u;
 
@@ -198,6 +202,11 @@ export function buildForest(terms = [], agents = [], opts = {}) {
       pinned: Boolean(ag?.pinned || labels["herdr.pinned"]),
       focused: Boolean(ag?.focused),
       since: ag?.since ?? term.since ?? term.created_ms ?? null,
+      // `since` falls back to the start; these two keep "started" and "in this state" apart.
+      created: typeof term.created_ms === "number" ? term.created_ms : null,
+      statusSince: typeof ag?.since === "number" ? ag.since : typeof term.status_ms === "number" ? term.status_ms : null,
+      cwd: term.foreground?.cwd ?? term.cwd ?? null,
+      labels: { ...labels },
       parentRecorded,
       parentId: null,
       children: [],
@@ -226,15 +235,17 @@ export function buildForest(terms = [], agents = [], opts = {}) {
     return false;
   };
 
+  /** Links `child` under `target` and says whether it did: a link that would close a loop is refused. */
   const attach = (child, target, edge) => {
     if (createsCycle(child.id, target)) {
       if (edge === "parent" || child.parentRecorded) child.edge = "orphan";
-      return;
+      return false;
     }
     target.children.push(child);
     child.edge = edge;
     child.parentId = target.id;
     parentOf.set(child.id, target);
+    return true;
   };
 
   const syntheticCrews = new Map();
@@ -262,6 +273,10 @@ export function buildForest(terms = [], agents = [], opts = {}) {
         pinned: false,
         focused: false,
         since: null,
+        created: null,
+        statusSince: null,
+        cwd: null,
+        labels: {},
         parentRecorded: null,
         parentId: null,
         children: [],
@@ -290,16 +305,16 @@ export function buildForest(terms = [], agents = [], opts = {}) {
 
     // A `crew.lead` label links on its own. Without this a terminal labelled only with its lead
     // stayed a root, beside the lead it had pulled into the tree.
+    // A label that would close a loop is refused, and the node then falls through to its run.
     const leadAddr = leadRefById.get(node.id);
-    if (leadAddr && leadAddr !== node.id && byId.has(leadAddr)) {
-      attach(node, byId.get(leadAddr), "crew");
-      continue;
-    }
+    if (leadAddr && leadAddr !== node.id && byId.has(leadAddr) && attach(node, byId.get(leadAddr), "crew")) continue;
 
     if (node.run) {
       if (node.role !== "lead") {
         const liveLead = liveLeadByCrew.get(`${node.machine ?? ""}\0${node.run}`);
         if (liveLead && liveLead.id !== node.id) {
+          // Refused when it would close a loop. The node then stays a root: its lead is live,
+          // so a "(lead gone)" group would say the wrong thing.
           attach(node, liveLead, "crew");
         } else {
           attach(node, ensureCrewNode(node.machine, node.run), "crew");
@@ -395,7 +410,8 @@ function treeHasCrew(node) {
 }
 
 function matchesQuery(node, q) {
-  const fields = [node.name, node.role, node.run, cleanTitle(node.title), node.id, node.tabName];
+  // The name a row shows comes first: an unnamed "Claude Code" row is found by that name.
+  const fields = [displayNameOf(node), node.name, node.role, node.run, cleanTitle(node.title), node.id, node.tabName];
   return fields.some((value) => typeof value === "string" && value.toLowerCase().includes(q));
 }
 
@@ -447,23 +463,95 @@ export function filterForest(forest, { mode = "all", machine = null, query = "",
   return { roots, byId };
 }
 
-/** Flattens visible tree rows with depth and box-drawing guides, respecting `collapsed`. */
+/**
+ * Flattens visible tree rows with depth and box-drawing guides, respecting `collapsed`.
+ * `kinds` says how each guide is drawn, "crew" (dotted) or "parent" (solid). A row's own branch
+ * takes the row's link. A column that only passes a row runs on to a later sibling of one of
+ * its ancestors, so it takes that sibling's link: a dotted run stays dotted past the rows
+ * beneath one of its members.
+ */
 export function visibleRows(forest, collapsed = new Set()) {
   const roots = Array.isArray(forest) ? forest : forest?.roots ?? [];
   const rows = [];
-  const walk = (nodes, depth, prefix) => {
+  const kindOf = (node) => (node.edge === "crew" ? "crew" : "parent");
+  const walk = (nodes, depth, prefix, kinds) => {
     for (let i = 0; i < nodes.length; i += 1) {
       const node = nodes[i];
       const last = i === nodes.length - 1;
-      const guides = depth === 0 ? [] : [...prefix, last ? "└" : "├"];
-      rows.push({ node, depth, guides });
+      rows.push({
+        node,
+        depth,
+        guides: depth === 0 ? [] : [...prefix, last ? "└" : "├"],
+        kinds: depth === 0 ? [] : [...kinds, kindOf(node)],
+      });
       if (node.children?.length > 0 && !collapsed?.has(node.id)) {
-        walk(node.children, depth + 1, depth === 0 ? [] : [...prefix, last ? "" : "│"]);
+        walk(
+          node.children,
+          depth + 1,
+          depth === 0 ? [] : [...prefix, last ? "" : "│"],
+          depth === 0 ? [] : [...kinds, last ? null : kindOf(nodes[i + 1])],
+        );
       }
     }
   };
-  walk(roots, 0, []);
+  walk(roots, 0, [], []);
   return rows;
+}
+
+/**
+ * Index of the one row the panel lights and the keys act on, or -1 for none: the selected row
+ * while it is shown, else the row of the terminal Herdr has focused. Herdr's own word on which
+ * terminal that is comes first; the flag on an agent's record is used only when Herdr names
+ * none, so that a second flagged agent can never take the place of the focused one.
+ */
+export function cursorIndex(rows, selectedId, focusedId = null) {
+  if (!Array.isArray(rows)) return -1;
+  const at = (id) => (id == null ? -1 : rows.findIndex((r) => r.node.id === id));
+  const selected = at(selectedId);
+  if (selected >= 0) return selected;
+  if (focusedId != null) return at(focusedId);
+  return rows.findIndex((r) => r.node.focused);
+}
+
+/**
+ * The selection to keep for this draw, or null. It is dropped once Herdr's focus has moved to
+ * another terminal, so that the lit row follows the focused terminal again, and once its row
+ * is no longer shown, so that it cannot come back when the row does.
+ */
+export function keepSelection(rows, selectedId, previousFocus, focus) {
+  if (selectedId == null || previousFocus !== focus) return null;
+  return Array.isArray(rows) && rows.some((r) => r.node.id === selectedId) ? selectedId : null;
+}
+
+/**
+ * The row `down` (delta 1) or `up` (delta -1) moves the selection to, or null with no rows.
+ * It moves from the lit row (see `cursorIndex`). With no row lit, either key starts at the top.
+ */
+export function stepSelection(rows, selectedId, delta, focusedId = null) {
+  if (!Array.isArray(rows) || rows.length === 0) return null;
+  const idx = cursorIndex(rows, selectedId, focusedId);
+  if (idx < 0) return rows[0].node.id;
+  return rows[Math.min(rows.length - 1, Math.max(0, idx + delta))].node.id;
+}
+
+/**
+ * What a row is called. A terminal with no name of its own takes its program's name before its
+ * role: the role already shows as a badge beside it, and "lead" twice says nothing.
+ */
+export function displayNameOf(node) {
+  if (!node) return "";
+  if (node.kind === "crew") return `crew ${node.name}`;
+  return node.name || node.program?.name || node.role || node.id;
+}
+
+/**
+ * Whether a role badge would only repeat the name: "reviewer" the reviewer, "helper-docs" the
+ * helper, "impl-limits" the implementer.
+ */
+export function redundantRole(name, role) {
+  if (!name || !role) return false;
+  const r = String(role).toLowerCase();
+  return String(name).toLowerCase().split(/[^\p{L}\p{N}]+/u).some((word) => word.length >= 4 && (r.startsWith(word) || word.startsWith(r)));
 }
 
 /** Every expandable (non-leaf) node id in the forest, for expand/collapse all. */
@@ -478,12 +566,16 @@ export function allIds(forest, out = new Set()) {
   return out;
 }
 
-/** Command to run when activating a node, or null for synthetic crew groups (expand/collapse only). */
+/**
+ * Command to run when activating a node, or null for synthetic crew groups (expand/collapse only).
+ * A terminal with a pane is focused there. One without a pane, which is what a helper started
+ * with `hc run` is, is shown in a peek: seen on Herdr 0.1.21, `agent.focus` on such a terminal
+ * answers ok and changes nothing on screen.
+ */
 export function jumpOf(node) {
   if (!node || node.kind === "crew") return null;
-  if (node.kind === "terminal") return { command: "terminal.peek", args: { terminal: node.id } };
   if (node.pane) return { command: "pane.focus", args: { pane: node.pane } };
-  return { command: "agent.focus", args: { terminal: node.id } };
+  return { command: "terminal.peek", args: { terminal: node.id } };
 }
 
 /**

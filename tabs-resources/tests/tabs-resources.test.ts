@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import layout from "../layouts/compact-resources.json";
+import layout from "../examples/compact-resources.json";
 import manifest from "../mods/tabs-resources/mod.json";
 
 test("installing the compact bar leaves the current layout alone", () => {

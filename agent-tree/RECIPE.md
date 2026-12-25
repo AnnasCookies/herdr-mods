@@ -1,6 +1,6 @@
-# Agent tree and map
+# Crewdesk · Agent tree & map
 
-Follow a lead and its helpers without switching between every terminal. **Agent map** in the palette opens a flow chart. The docked **Agent tree** fits in a side panel. Both show live local and connected agents, including helpers without panes.
+Track a crew across terminals and machines. See who is working for whom, jump to a blocked agent and copy a Mermaid diagram. Open **Agent map** from the palette or dock **Agent tree** beside your terminals.
 
 ![Agent tree](preview.png)
 
@@ -19,6 +19,10 @@ The map groups cards by machine and crew. A card shows a name, status, time and 
 - With the tree focused use **↑/↓** or **k/j** to select, **←/→** to fold or expand, **Enter** to go, **l** to visit the lead, **/** to search and **m** to open the map.
 - In the map drag or scroll to pan. Ctrl+scroll zooms. **f** fits, **t** changes direction, **n** selects the next blocked agent, the arrows move between cards and **Enter** goes to the selected terminal. **c** copies the diagram as Mermaid. Escape clears the selection or filter before closing. The pin keeps the map open after a jump.
 - If a terminal has a pane, the jump focuses it. Otherwise Herdr opens a peek. The panel never starts an agent.
+
+## Follow a crew
+
+[The optional crew launcher](../crewdesk/README.md) starts terminals with an explicit parent and the labels `crew.run`, `crew.role` and `crew.lead`. Other launchers can use the same convention. Pick **Crews** to narrow the tree. A recorded parent wins over an inferred link. A review running entirely inside one process has no separate terminal to display.
 
 ## Built from
 

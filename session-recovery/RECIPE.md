@@ -1,8 +1,6 @@
-# Session recovery
+# Crewdesk · Session recovery
 
-Save a list of agent terminals before a restart. When you return, see which terminals still
-show the same kind of agent, which need a manual check and which machines are unavailable.
-Jump to a live terminal or copy a command to find a previous conversation yourself.
+Save a list of agent terminals before a restart. See which agents came back, jump to live terminals and find the ones that need a manual check.
 
 ![Session recovery](preview.png)
 

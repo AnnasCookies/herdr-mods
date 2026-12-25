@@ -3,7 +3,7 @@
 // A match here can only mean the same terminal still shows the same kind of agent.
 export const SNAPSHOT = "session-recovery.snapshot";
 export const LIMIT = 400;
-const ADDRESS = /^(?:[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}\/)?t[0-9]{1,20}$/;
+const ADDRESS = /^(?:[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}\/)?t[0-9a-z]{1,20}$/;
 const STATES = new Set(["working", "blocked", "done", "idle"]);
 
 // The clipboard only receives a fixed command to list sessions or open a chooser.

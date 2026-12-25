@@ -109,7 +109,7 @@ export function parseRecord(text, board = DEFAULT_BOARD) {
   }
   if (!links.length) return null;
   const cwd = typeof raw.cwd === "string" && raw.cwd.startsWith("/") && !CONTROL.test(raw.cwd) ? raw.cwd.slice(0, MAX_PATH) : null;
-  const terminal = typeof raw.terminal === "string" && /^t\d{1,9}$/.test(raw.terminal) ? raw.terminal : null;
+  const terminal = typeof raw.terminal === "string" && /^t[0-9a-z]{1,20}$/.test(raw.terminal) ? raw.terminal : null;
   const updated = Date.parse(raw.updatedAt);
   return { harness: raw.harness, terminal, cwd, updatedAt: Number.isFinite(updated) ? updated : 0, links };
 }

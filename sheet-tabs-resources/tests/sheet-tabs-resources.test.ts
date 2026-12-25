@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import layout from "../layouts/panels.json";
+import layout from "../examples/panels.json";
 import manifest from "../mods/sheet-tabs-resources/mod.json";
 import { VIEWS, availableViews, fitViews, stepView, syncStep, worstMark } from "../mods/sheet-tabs-resources/panel.js";
 

@@ -11,12 +11,42 @@ export const CACHE = `data/${NAME}`;
 export const enc = (value) => Buffer.from(String(value), "utf8").toString("base64");
 export const sha1 = (s) => String(createHash("sha1").update(s).digest("hex"));
 /** `fs/promises` here has no rename. Both paths are ones this view created. */
-export const PROMOTE_SCRIPT = `a=$(printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D); b=$(printf %s "$2" | base64 -d 2>/dev/null || printf %s "$2" | base64 -D); mv "$a" "$b"`;
+export const PROMOTE_SCRIPT = `a=$(printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D); b=$(printf %s "$2" | base64 -d 2>/dev/null || printf %s "$2" | base64 -D); [ ! -L "$a" ] && [ -f "$a" ] && [ ! -L "$b" ] && [ ! -d "$b" ] && chmod 600 "$a" && mv "$a" "$b"`;
 
 /** Local commands start in the app home. A remote `exec` already starts in that machine's home. */
 export function runSh(script, args, on, timeout) {
   const opts = on ? { on, timeout } : { cwd: appHome(), timeout };
   return exec("sh", ["-c", script, "sh", ...args], opts);
+}
+
+// GPUI's mkdir and writeFile do not accept mode bits. Create the cache
+// privately before writing, including installations with a permissive umask.
+const CACHE_SCRIPT = `
+set -eu
+unset CDPATH
+umask 077
+cd "$1"
+[ ! -L data ] || exit 1
+mkdir -p data
+cd data
+temp=$2
+shift 2
+for part in artifact-preview "$@"; do
+  [ ! -L "$part" ] || exit 1
+  mkdir -p "$part"
+  cd "$part"
+  chmod 700 .
+done
+if [ "$temp" = temp ]; then mktemp .pending.XXXXXXXXXX; fi
+`;
+
+export async function secureCache(subdir = "", temp = false) {
+  const parts = subdir ? subdir.split("/") : [];
+  if (parts.some((p) => !/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(p))) throw new Error("Invalid preview cache directory.");
+  const r = await runSh(CACHE_SCRIPT, [appHome(), temp ? "temp" : "dir", ...parts], null, 5000);
+  const filename = r.stdout.trim();
+  if (r.code !== 0 || (temp && !/^\.pending\.[a-zA-Z0-9]{10}$/.test(filename))) throw new Error("Cannot secure the preview cache.");
+  return [appHome(), CACHE, ...parts, ...(temp ? [filename] : [])].join("/");
 }
 
 export function dirOf(path) {

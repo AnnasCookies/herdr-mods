@@ -9,11 +9,15 @@ const MAX_RESET_MS = 35 * DAY_MS;
 /** Two readings this close are the same reading; the one on this computer wins. */
 const SAME_READING_MS = 60_000;
 /** A reading dated further ahead than this comes from a wrong clock and could never go stale. */
-const CLOCK_SKEW_MS = 5 * MINUTE_MS;
+export const CLOCK_SKEW_MS = 5 * MINUTE_MS;
 
 /** Display order, and what each provider is called. */
 export const PROVIDERS = ["google", "anthropic", "openai", "xai"];
 export const NAMES = { google: "Gemini", anthropic: "Claude", openai: "OpenAI", xai: "Grok" };
+/** The program to run. An Agy reading is for its Gemini models only. */
+export const HARNESS = { google: "Agy", anthropic: "Claude Code", openai: "Codex", xai: "Grok" };
+/** The recipe's example file must never steer a real run or crowd out a live reading. */
+export const isDemo = (v) => /\b(?:demo|sample|example|synthetic|fixture)\b/i.test(v.plan ?? "");
 /** The last tie-break when two providers have the same headroom and the same reset. */
 const TIE_ORDER = ["anthropic", "openai", "google", "xai"];
 const TIE_SLACK = 0.02;
@@ -65,6 +69,7 @@ export const meter = (id, lengthMinutes, meterPct, resetsAtMs, extra = {}) => {
     usedPct: round1(isPct(extra.precise) ? extra.precise : meterPct),
     resetsAtMs,
     scoped: Boolean(extra.scoped),
+    ...(extra.unstarted ? { unstarted: true } : {}),
     scopeLabel,
   };
 };
@@ -125,7 +130,7 @@ const slackOf = (w, nowMs) => {
 
 /** The longest account-wide window the selector would balance on, or null. */
 function longestOf(windows) {
-  const usable = windows.filter((w) => !w.scoped && !w.dropped && w.lengthMinutes !== null);
+  const usable = windows.filter((w) => !w.scoped && !w.dropped && w.lengthMinutes !== null && !w.unstarted);
   return usable.length ? usable.reduce((a, b) => (b.lengthMinutes > a.lengthMinutes ? b : a)) : null;
 }
 
@@ -278,7 +283,7 @@ export function windowName(w) {
 // ── Machines ────────────────────────────────────────────────────────────────────────────────────
 
 /** Whether other machines are worth asking: some provider has no usable reading here. */
-export const hasGap = (views) => views.some((v) => !v.disabled && (v.stale || ["unavailable", "rolled", "meter-3p"].includes(v.status) || (v.status === "ok" && v.slack === null)));
+export const hasGap = (views) => views.some((v) => !v.disabled && (v.stale || ["unavailable", "rolled", "meter-3p"].includes(v.status) || (v.status === "ok" && v.slack === null && !v.windows.every((w) => w.unstarted))));
 
 /**
  * How much a reading can say, by the same rules as its card. 3: fresh enough to rank, or fresh and at
@@ -290,7 +295,9 @@ function worth(read, nowMs, policy) {
   if (!account.length) return 0;
   const { stale } = ageOf(read, nowMs, policy);
   const { slack, exhausted } = providerSlack(read.windows, { nowMs, stale, exhaustedAt: policy.exhaustedAt, shortDeadBand: policy.shortDeadBand });
-  if (!stale && (slack !== null || exhausted)) return 3;
+  // The selector gives a neutral score to an allowance with no duration. A timed
+  // snapshot from another machine is more useful for the recommendation.
+  if (!stale && ((slack !== null && longestOf(account)) || exhausted)) return 3;
   return account.some((w) => isLive(w, nowMs)) ? 2 : 1;
 }
 
@@ -304,7 +311,9 @@ function worth(read, nowMs, policy) {
 export function mergeSnapshots(entries, nowMs, policy = DEFAULT_POLICY) {
   const merged = {};
   for (const id of PROVIDERS) {
-    const all = entries.map((e) => ({ machine: e.machine ?? null, reading: e.readings[id] })).filter((c) => c.reading);
+    const readings = entries.map((e) => ({ machine: e.machine ?? null, reading: e.readings[id] })).filter((c) => c.reading);
+    const real = readings.filter((c) => !isDemo(c.reading) && c.reading.windows.length);
+    const all = real.length ? real : readings;
     const own = all.find((c) => c.machine === null) ?? null;
     // A clock running ahead would make its machine the newest for ever, so its readings come last.
     const at = (c) => (c.reading.readAtMs > nowMs + CLOCK_SKEW_MS ? -Infinity : c.reading.readAtMs);
@@ -385,6 +394,25 @@ export function rankProviders(views) {
   return ranked;
 }
 
+/**
+ * Rank only the readings we can act on. A retained snapshot or an un-timed allowance can still
+ * warn about a limit, but neither establishes that a harness has room now. Keep the selector's
+ * pace maths and tie breaks intact, and filter before grouping near ties.
+ */
+export function recommendation(views, nowMs, { local = EMPTY_LOCAL, policy = DEFAULT_POLICY, demo = false } = {}) {
+  const paused = local.off || local.problem || (policy.problem && policy.problem !== "no-source");
+  const ranked = paused ? [] : rankProviders(views.filter((v) => {
+    if (isDemo(v) !== demo) return false;
+    if (v.failed || v.otherAccount || v.sourceFailed || !Number.isFinite(v.slack)) return false;
+    if (!Number.isFinite(v.readAtMs) || v.readAtMs <= 0 || ageOf(v, nowMs, policy).stale) return false;
+    if (local.disabled.includes(v.provider) || local.exhausted[v.provider] > nowMs) return false;
+    const w = primaryWindow(v);
+    return w && !w.rolled && w.lengthMinutes > 0 && w.resetsAtMs > nowMs;
+  }));
+  const first = ranked[0] ?? null;
+  return { first, ranked };
+}
+
 // ── The answer ──────────────────────────────────────────────────────────────────────────────────
 
 /** Which provider the answer leads with: the worst state first. */
@@ -436,7 +464,7 @@ export function summary(views, nowMs, clock = {}) {
   const absent = views.filter((v) => !v.disabled && !current(v));
   const missing = absent.filter((v) => !told.includes(v)).map((v) => v.displayName);
   // With one provider to rank there is no choice to hint at.
-  const ranked = rankProviders(views);
+  const { ranked } = recommendation(views, nowMs);
   const room = ranked.length > 1 ? ranked[0] : null;
   const roomWindow = room ? primaryWindow(room) : null;
   const tail = {
@@ -490,7 +518,7 @@ export function attentionOf(views) {
   const blocked = [];
   const near = [];
   for (const v of views) {
-    if (v.disabled) continue;
+    if (v.disabled || isDemo(v)) continue;
     if (v.exhausted) blocked.push(v.exhaustedUntilMs);
     for (const w of v.windows) if (!w.rolled && (w.capped || w.usedPct >= 90)) near.push(w.resetsAtMs);
   }
@@ -512,7 +540,7 @@ export function otherAccount(entries, chosen, nowMs, policy = DEFAULT_POLICY) {
   if (ageOf(chosen.reading, nowMs, policy).stale) return null;
   for (const e of entries) {
     const other = e.readings[id];
-    if (!other || other === chosen.reading || ageOf(other, nowMs, policy).stale) continue;
+    if (!other || other === chosen.reading || isDemo(other) !== isDemo(chosen.reading) || ageOf(other, nowMs, policy).stale) continue;
     const differs = other.windows.some((w) => !w.scoped && isLive(w, nowMs) && w.resetsAtMs !== null && chosen.reading.windows.some((mine) =>
       !mine.scoped && mine.lengthMinutes === w.lengthMinutes && isLive(mine, nowMs) && mine.resetsAtMs !== null && Math.abs(mine.resetsAtMs - w.resetsAtMs) > SAME_RESET_MS));
     if (differs) return e.machine ?? "this computer";

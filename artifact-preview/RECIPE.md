@@ -1,14 +1,16 @@
-# Preview
+# Crewdesk · Preview & annotate
 
-Open a picture, Markdown document, PDF or HTML report beside a terminal. Browse the files on a connected machine, pin a comment to an image or queue a proposed edit for an agent. Recent files work as soon as you install the mod.
+Annotate images, PDFs, HTML and text inside Herdr. Pin comments, draw boxes, paste screenshots and send feedback to an agent or save a copy. The optional browser editor also lets you change HTML text and formatting.
 
-![Preview](preview.png)
+![Pin, draw and comment directly inside Herdr](preview.png)
 
 ## What you see
 
 The 32 px header shows the title, the current agent or space when known, and controls for following links, refreshing and opening a separate window. Below it, **Recent** lists files by age. Each 40 px row has a 14 px icon, a 12 px title and a 10.5 px detail line. The active row uses the theme's selection colour. **Browse** has a machine selector, folder controls and a name filter. **Links** shows files recorded by an optional agent hook. A configured board adds a fourth tab.
 
 Opening a file replaces the list with a back button, title, path, size and viewer. The bottom bar takes comments and shows the feedback queue. Pins are numbered in the accent colour. A new pin uses the theme's warning colour until saved.
+
+![HTML report open in Preview](files.png)
 
 ## How it behaves
 
@@ -20,8 +22,6 @@ Opening a file replaces the list with a back button, title, path, size and viewe
 ### Annotate inside Herdr
 
 Choose **Annotate** in the file header. The drawing tools replace the normal Preview controls in the same pane or window. On a wide display the note list sits on the right. In a narrow side panel **Notes** switches between the page and the list.
-
-![Native annotation tools in Herdr](native.png)
 
 | Tool | What to do |
 | --- | --- |
@@ -63,9 +63,9 @@ The main view is a vertical stack of header, controls, scrollable body and feedb
 - **Annotate** requires Bun on the computer running Herdr. Use Bun 1.4.5 or newer for JPEG and WebP attachment conversion. Herdr draws the page and all marks with native GPUI controls. Text and Markdown use a plain source view drawn by local headless Chromium. HTML uses the current Preview screenshot. No browser window or local server is needed for the native controls.
 - The native editor reads clipboard images only on paste. Linux uses `wl-paste` on Wayland or `xclip` on X11. macOS can use `pngpaste`. Without a clipboard helper the file picker and dropping a PNG still work. Pasted images are cached in an owner-only folder under `data/artifact-preview/annotations/attachments/`. Local cached copies can outlive notes.
 - `annotation-bridge.js` reads the same content-bound review as the browser helper. Native **Save a copy** supports up to 100 PDF pages and 140 MiB of output. The destination must support hard links. SVG copies use `rsvg-convert`. Long text that cannot fit the native rendering limit can still take file notes or open in the browser.
-- `annotation-launch.js` stages only the selected document and limited recipient metadata in an owner-only folder. Only the optional browser editor starts a service. `annotation-server.js` runs under Bun and serves the editor on a random port on 127.0.0.1. Each opening needs its own temporary key. Do not share the launch URL. **End session** closes the service. It also expires after 30 minutes without activity. Save before refreshing or closing.
+- `annotation-launch.js` stages only the selected document and limited recipient metadata in an owner-only folder. Only the optional browser editor starts a service. `annotation-server.js` runs under Bun and serves the editor on a random port on 127.0.0.1. The browser reads a short-lived, owner-only launch file. Each opening needs its own temporary key. Do not share the launch URL. **End session** closes the service. It also expires after 30 minutes without activity. Save before refreshing or closing.
 - `annotation-client.js` draws the marks, `annotation-document.js` prepares the sandboxed text view and `annotation-export.js` creates copies. The editor re-encodes pasted images as PNGs. Anything visible in those pixels remains visible. The editor accepts up to 200 marks and 200 text edits, up to 24 MiB of encoded screenshots and 32 MiB of total review data. The local PDF limit in the editor is 128 MiB.
-- A confirmed annotation send uses `hc get` for identity checks, `hc exec` with standard input for private files and `hc send` for a short reference. The receiving machine needs a Unix shell, `base64` and `wc`. Its `~/.local/state/herdr-review/annotations-…/` folder contains `feedback.json` and attachments. A failed transfer may leave partial files there. The separate native feedback queue stores drafts in Herdr shared state, which other local mods can read.
+- A confirmed annotation send uses `hc get` for identity checks, `hc exec` with standard input for private files and `hc send` for a short reference. The receiving machine needs a Unix shell, `base64` and `wc`. Its `herdr-review/annotations-…/` folder under `$XDG_STATE_HOME` (default `~/.local/state`) contains `feedback.json` and attachments. A failed transfer may leave partial files there. The separate native feedback queue stores drafts in Herdr shared state, which other local mods can read.
 
 ### Optional link feed
 

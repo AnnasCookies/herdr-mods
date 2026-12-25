@@ -1,6 +1,6 @@
-# Compact tabs and Resources
+# Crewdesk · Compact tabs & Resources
 
-A compact tab bar for a workspace with Files, Changes and Resources. Use this version when you want the process panel without the other custom panels.
+Add a compact tab bar with Files, Changes and Resources. The example layout keeps process monitoring beside your terminals and needs only the Resources panel.
 
 ![Compact tabs and Resources](preview.png)
 
@@ -16,7 +16,7 @@ Click Resources to open the tree and again to hide it. In the layout settings, c
 
 ## Built from
 
-Install `mods/tabs-resources/` and the separate [Resources](../resource-tree/RECIPE.md) mod. Copy `layouts/compact-resources.json` to a free name in your layouts folder, then use `herdr-app do layout.switch --name compact-resources`. The two tab bars are alternatives.
+Install `mods/tabs-resources/` and the separate [Resources](../resource-tree/RECIPE.md) mod. Copy `examples/compact-resources.json` to a free name in your layouts folder, then use `herdr-app do layout.switch --name compact-resources`. The two tab bars are alternatives.
 
 The example is a column with a 36 px top block and a row below. The row holds the active tab and a hidden `panel` containing the `panel-body` stack. The bar is an adaptation of Herdr’s shipped tabs. It reads the active space, panes, layout and enabled stock panels, opens the app’s new-tab and context menus and uses tab and layout commands. No props are required. The bar uses the shipped spinner, Files, Changes and close icons. Per-space choices live in local storage under `panels`.
 

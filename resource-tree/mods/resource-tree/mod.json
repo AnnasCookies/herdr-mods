@@ -2,5 +2,5 @@
   "place": "none",
   "title": "Resources",
   "overlay": { "kind": "window", "key": "resource-tree", "width": 480, "height": 640 },
-  "palette": [{ "title": "Resources", "command": "mod.open", "args": { "name": "resource-tree" }, "words": "memory CPU processes machines" }]
+  "palette": [{ "title": "Resources", "command": "mod.open", "args": { "name": "resource-tree" }, "words": "crewdesk memory CPU processes machines" }]
 }

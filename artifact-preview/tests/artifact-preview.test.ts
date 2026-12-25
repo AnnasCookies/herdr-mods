@@ -88,10 +88,11 @@ test.skipIf(!Bun.which("sh"))("an optional link record is read from the machine'
   expect(run("").records).toEqual([]);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "pi-0123456789abcdef01234567.json"), JSON.stringify({
-    v: 1, harness: "pi", cwd: "/work", terminal: "t3", updatedAt: "2026-10-01T11:15:00Z",
+    v: 1, harness: "pi", cwd: "/work", terminal: "t10r", updatedAt: "2026-10-01T11:15:00Z",
     links: [{ path: "/work/report.html", label: "Report", at: "2026-10-01T11:15:00Z" }],
   }));
   const result = run("");
+  expect(result.records[0].terminal).toBe("t10r");
   expect(result.records[0].links[0].target).toBe("/work/report.html");
   expect(run(result.sig)).toEqual({ same: true });
 });

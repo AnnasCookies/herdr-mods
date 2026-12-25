@@ -1,0 +1,11 @@
+{
+  "preset": "review",
+  "mode": "strict",
+  "reservePct": 5,
+  "models": [
+    { "harness": "codex", "model": "gpt-REPLACE" },
+    { "harness": "claude", "model": "claude-REPLACE" },
+    { "harness": "agy", "model": "gemini-REPLACE" },
+    { "harness": "grok", "model": "grok-REPLACE" }
+  ]
+}

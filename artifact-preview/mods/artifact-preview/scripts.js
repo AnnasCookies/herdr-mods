@@ -24,32 +24,37 @@ lim() {
 
 /**
  * Atomically writes a human-review batch JSON file on the target agent's machine.
- * Positional arguments (all base64-encoded so nothing is interpolated into the script):
- *   $1: target id (sanitised to [A-Za-z0-9_-], max 64 chars, fallback "agent")
- *   $2: batch JSON payload (first top-level `"batch":<num>` is stamped to match `<n>` in the filename)
- *   $3: optional minimum batch number (positive integer, default 1)
- *
- * Writes `${XDG_STATE_HOME:-$HOME/.local/state}/herdr-review/<id>/batch-<n>.json`
- * with mode 0600 (`umask 077`, `mktemp` + exclusive `ln` + `rm`), choosing the next free `n`,
- * stamping `"batch":<n>` into the JSON so body and filename always agree, and prints the final path.
- * Fails immediately if base64 decoding fails or if `ln` fails for a reason other than an existing file.
+ * Arguments are an encoded target ID and an optional minimum batch number.
+ * The base64 JSON comes from stdin. No review text ever enters a process argument.
+ * Atomically claim the next free filename and stamp its number into the JSON.
  */
 export const WRITE_BATCH_SCRIPT = `
 set -eu
+unset CDPATH
 umask 077
 b64d() { printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D; }
 id=$(b64d "$1" | tr -cd 'A-Za-z0-9_-' | sed 's/^-*//' | cut -c1-64)
 [ -n "$id" ] || id=agent
-root="\${XDG_STATE_HOME:-\$HOME/.local/state}/herdr-review/$id"
-mkdir -p "$root"
-chmod 700 "$root" 2>/dev/null || true
+state="\${XDG_STATE_HOME:-$HOME/.local/state}"
+case "$state" in /*) ;; *) exit 1 ;; esac
+while [ "$state" != / ] && [ "\${state%/}" != "$state" ]; do state=\${state%/}; done
+[ "$state" != / ] || exit 1
+if [ -z "\${XDG_STATE_HOME:-}" ]; then [ ! -L "$HOME/.local" ] || exit 1; fi
+[ ! -L "$state" ] || exit 1
+mkdir -p "$state"
+cd "$state"
+for part in herdr-review "$id"; do
+  [ ! -L "$part" ] || exit 1
+  mkdir -p "$part"
+  cd "$part"
+  chmod 700 .
+done
+root="$state/herdr-review/$id"
 n=1
-if [ "\${3:-}" != "" ]; then
-  case "$3" in
-    ''|*[!0-9]*) ;;
-    *) [ "$3" -ge 1 ] && n="$3" ;;
-  esac
-fi
+case "\${2:-}" in
+  ''|*[!0-9]*) ;;
+  *) [ "$2" -ge 1 ] && n="$2" ;;
+esac
 for f in "$root"/batch-*.json; do
   [ -e "$f" ] || continue
   base=\${f##*/batch-}
@@ -62,11 +67,18 @@ done
 raw=$(mktemp "$root/.raw.XXXXXX")
 tmp=$(mktemp "$root/.batch.XXXXXX")
 trap 'rm -f "$raw" "$tmp"' EXIT
-b64d "$2" > "$raw"
+if base64 -d </dev/null >/dev/null 2>&1; then
+  base64 -d > "$raw"
+else
+  base64 -D > "$raw"
+fi
+[ -s "$raw" ] && [ "$(wc -c < "$raw")" -le 65536 ] || exit 1
 while :; do
   dest="$root/batch-$n.json"
   sed '1s/"batch":[[:space:]]*[0-9][0-9]*/"batch":'"$n"'/' < "$raw" > "$tmp"
+  [ "$(wc -c < "$tmp")" -le 65536 ] || exit 1
   chmod 600 "$tmp"
+  [ ! -L "$dest" ] && [ ! -d "$dest" ] || exit 1
   if ln "$tmp" "$dest" 2>/dev/null; then
     rm -f "$raw" "$tmp"
     break
@@ -76,6 +88,19 @@ while :; do
 done
 trap - EXIT
 printf '%s\\n' "$dest"
+`;
+
+// GPUI exec has no stdin argument. Feed an owner-only temporary file to the
+// destination's shell via the core. The local shell receives only fixed scripts,
+// the generated temporary path, the route and the batch counter.
+export const TRANSFER_BATCH_SCRIPT = `
+set -eu
+[ ! -L "$1" ] && [ -f "$1" ] || exit 1
+exec < "$1"
+if [ -n "$2" ]; then
+  exec hc exec --stdin --on "$2" --timeout 20 sh -c "$3" sh "$4" "$5"
+fi
+exec hc exec --stdin --timeout 20 sh -c "$3" sh "$4" "$5"
 `;
 
 /**
@@ -135,6 +160,7 @@ printf '%s\\n' "$n"
  */
 export const RENDER_PDF_SCRIPT = `
 set -u
+umask 077
 b64d() { printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D; }
 src=$(b64d "$1"); out=$(b64d "$2"); page=$3; px=$4
 case "$page" in ''|*[!0-9]*) exit 2 ;; esac
@@ -164,6 +190,7 @@ mv "$tmp.png" "$out"
  */
 export const RENDER_HTML_SCRIPT = `
 set -u
+umask 077
 b64d() { printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D; }
 page=$(b64d "$1"); out=$(b64d "$2")
 case "$3" in ''|*[!0-9]*) exit 2 ;; esac

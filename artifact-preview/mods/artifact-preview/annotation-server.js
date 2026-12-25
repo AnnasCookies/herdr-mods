@@ -1,5 +1,6 @@
 // One short-lived, loopback-only editor per opening. Only the launcher reads paths.
 // The browser can request a page number, a save, or delivery to a listed agent.
+import { pathToFileURL } from "node:url";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
@@ -212,15 +213,17 @@ export async function createAnnotationServer(descriptor, options = {}) {
     error: () => fail(500, "The editor could not handle that request."),
     async fetch(req, host) {
       const authority = `127.0.0.1:${host.port}`;
+      const path = new URL(req.url).pathname;
       const origin = req.headers.get("origin");
+      // A local launch file navigates to the public, static shell. It has no access to the API.
+      const landing = path === "/" && req.method === "GET" && req.headers.get("sec-fetch-mode") === "navigate";
       const site = req.headers.get("sec-fetch-site");
       if (
         req.headers.get("host") !== authority ||
         (origin && origin !== `http://${authority}`) ||
-        (site && !["same-origin", "none"].includes(site))
+        (site && !landing && !["same-origin", "none"].includes(site))
       )
         return fail(403, "This editor is local.");
-      const path = new URL(req.url).pathname;
       const item = STATIC.get(path);
       if (item && req.method === "GET") return bytes(Bun.file(join(import.meta.dir, item)), TYPES[extname(item)]);
       const provided = Buffer.from(req.headers.get("authorization") ?? "");
@@ -352,6 +355,24 @@ export function readLaunch(path) {
   return d;
 }
 
+// Opening the loopback URL directly would put its bearer fragment in the
+// desktop opener's process arguments. Only the user's browser can read this file.
+export function browserEntry(directory, url) {
+  privateDirectory(directory);
+  if (!/^http:\/\/127\.0\.0\.1:\d+\/#\w{64}$/.test(url)) throw new Error("Invalid local editor URL");
+  const path = join(directory, "open-" + randomBytes(16).toString("hex") + ".html");
+  const html = '<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer"><title>Opening Preview</title>' +
+    '<script>location.replace(' + JSON.stringify(url) + ')</script>';
+  writeFileSync(path, html, { flag: "wx", mode: 0o600 });
+  let removed = false;
+  const remove = () => {
+    if (removed) return;
+    unlinkSync(path);
+    removed = true;
+  };
+  return { target: pathToFileURL(path).href, remove };
+}
+
 async function serve(path) {
   const d = readLaunch(path);
   let editor;
@@ -362,7 +383,10 @@ async function serve(path) {
     if (d.temporaryAsset) unlinkSync(d.asset);
   }
   const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
-  const browser = Bun.spawn([opener, editor.url], { stdio: ["ignore", "ignore", "ignore"] });
+  const entry = browserEntry(d.directory, editor.url);
+  process.once("exit", entry.remove);
+  setTimeout(entry.remove, 60_000).unref();
+  const browser = Bun.spawn([opener, entry.target], { stdio: ["ignore", "ignore", "ignore"] });
   // Some desktop openers remain attached to the window for its whole lifetime.
   const code = await Promise.race([browser.exited, Bun.sleep(700).then(() => 0)]);
   if (code !== 0) throw new Error("Cannot launch browser");

@@ -1,6 +1,6 @@
-# Resources
+# Crewdesk · Resources
 
-See which machine is under pressure and follow the busiest process back to a Herdr terminal. Open **Resources** from the command palette, or use the panel in either of the sample layouts. The figures in this picture are synthetic.
+Find the process using your CPU or memory, trace it back to its Herdr terminal and compare connected machines. Open **Resources** from the palette or dock it using either sample layout.
 
 ![Resources](preview.png)
 

@@ -11,14 +11,14 @@ const saved = snapshot(compare([terminal("t1"), terminal("studio/t1", "claude")]
 
 test("a snapshot keeps only the address, recognised agent and start time for each live agent", () => {
   const record = {
-    ...terminal("studio/t4", "claude-code"),
+    ...terminal("studio/t10r", "claude-code"),
     title: "sample", cwd: "project", name: "example", argv: ["tool", "run"], session: "anything",
     report: { app: "claude-code", content: "body" },
   };
   const other = terminal("t5", "unknown-program");
   const { live } = compare([record, other, { ...terminal("t3"), state: "exited" }, { ...terminal("t6"), program: { shell: true } }], machines);
   expect(snapshot(live, 300)).toEqual({
-    version: 1, at: 300, rows: [{ address: "studio/t4", kind: "claude", born: 100 }, { address: "t5", kind: "other", born: 100 }],
+    version: 1, at: 300, rows: [{ address: "studio/t10r", kind: "claude", born: 100 }, { address: "t5", kind: "other", born: 100 }],
   });
 });
 

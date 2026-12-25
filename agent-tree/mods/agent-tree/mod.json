@@ -2,5 +2,5 @@
   "place": "none",
   "title": "Agent tree",
   "overlay": { "kind": "window", "key": "agent-map" },
-  "palette": [{ "title": "Agent map", "command": "mod.open", "args": { "name": "agent-tree" }, "words": "agents tree chart flow crew lead parent hierarchy mermaid" }]
+  "palette": [{ "title": "Agent map", "command": "mod.open", "args": { "name": "agent-tree" }, "words": "crewdesk agents tree chart flow crew lead parent hierarchy mermaid" }]
 }

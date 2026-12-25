@@ -2,7 +2,7 @@
   "place": "none",
   "title": "Preview",
   "overlay": { "kind": "window", "key": "artifact-preview", "width": 560, "height": 680 },
-  "palette": [{ "title": "Preview artefacts", "command": "mod.open", "args": { "name": "artifact-preview" }, "words": "image picture screenshot markdown html artifact pdf browse files" }],
+  "palette": [{ "title": "Preview artefacts", "command": "mod.open", "args": { "name": "artifact-preview" }, "words": "crewdesk annotate annotation feedback comment image picture screenshot markdown html artifact pdf browse files" }],
   "link_handlers": [
     { "kind": "file", "pattern": "(?i)\\.(png|jpe?g|gif|webp|bmp|svg|md|markdown|html?|pdf)$" },
     { "kind": "url", "pattern": "(?i)^https?://[^/]+/files/.+\\.(png|jpe?g|gif|webp|bmp|svg|md|markdown|html?|pdf)$" }

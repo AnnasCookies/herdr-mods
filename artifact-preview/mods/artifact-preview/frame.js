@@ -8,7 +8,7 @@ import {
 import { fmtSize } from "./artifacts.js";
 import { fileKey, removeItem, clearItems, staleEditIds } from "./review.js";
 import { resolveTarget } from "./route.js";
-import { annotatable } from "./annotation-launch.js";
+import { annotatable, choices } from "./annotation-launch.js";
 import { annotate } from "./annotation-native.js";
 import { annotationView } from "./annotation-ui.js";
 import { clampPage, htmlPinSelection } from "./render.js";
@@ -356,6 +356,7 @@ export const frame = {
 
   feedbackProps(session, staleIds, resolved, liveAgents, f) {
     const displayedKey = this.currentKey();
+    const recipient = choices().find((a) => a.address === resolved.address);
     const s = this.shown;
     return {
       current: this.current,
@@ -401,7 +402,7 @@ export const frame = {
         if (this.focusedItemId === id) this.focusedItemId = null;
         cx.notify();
       },
-      onSend: (cx) => this.sendFeedback(cx, displayedKey, resolved.address, session?.items),
+      onSend: (cx) => this.sendFeedback(cx, displayedKey, resolved.address, session?.items, recipient),
       onClear: (cx) => {
         const now = Date.now();
         if (this.clearConfirmUntil > now) {

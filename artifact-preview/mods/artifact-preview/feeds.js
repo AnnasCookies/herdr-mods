@@ -1,7 +1,7 @@
 // What arrives from outside: the link records, what is still there, the board and pushes to it.
 // Methods of the Preview view, mixed in by main.js; its state is set up in initFeeds().
 import { appHome, checking, exec, notify, setShared, shared, spaces, window } from "herdr";
-import { mkdir, unlink } from "fs/promises";
+import { unlink } from "fs/promises";
 import { Buffer } from "buffer";
 import { CACHE_KEEP, LISTED, kindOf, fmtSize } from "./artifacts.js";
 import { fileKey, normaliseStore } from "./review.js";
@@ -15,7 +15,7 @@ import {
   sensitive, PRIVATE_PART, REFUSED,
 } from "./board.js";
 import {
-  NAME, CACHE, enc, sha1, PROMOTE_SCRIPT, runSh, dirOf, boardHost, boardCachePath, frontTerminal, focusedFrom, spaceTerminals, liveTerminals, boards,
+  NAME, CACHE, enc, sha1, PROMOTE_SCRIPT, runSh, secureCache, dirOf, boardHost, boardCachePath, frontTerminal, focusedFrom, spaceTerminals, liveTerminals, boards,
 } from "./host.js";
 
 const LINKS_MS = 4000;
@@ -279,7 +279,7 @@ export const feeds = {
   /** A board file, copied here to be looked at. Read again each open: a page can be rewritten in place. */
   async fetchBoard(url, path) {
     if (!isBoardUrl(url, boards())) throw new Error("That address isn't on the configured board");
-    await mkdir(`${appHome()}/${CACHE}/board`, { recursive: true });
+    await secureCache("board");
     const part = `${path}.${sha1(`${Date.now()}:${Math.random()}`).slice(0, 8)}.part`;
     try {
       const r = await exec("curl", ["-q", "-g", "-sS", "-f", "-m", "30", "--max-filesize", String(MAX_PUSH_BYTES), "-o", part, url], { cwd: appHome(), timeout: 35000 });

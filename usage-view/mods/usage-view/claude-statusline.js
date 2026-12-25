@@ -28,7 +28,8 @@ function save(at, windows) {
   if (!isAbsolute(state)) throw new Error("Relative state folder");
   const dir = join(state, "herdr-usage");
   mkdirSync(dir, { mode: 0o700, recursive: true });
-  if (!lstatSync(dir).isDirectory()) throw new Error("Expected a directory");
+  const folder = lstatSync(dir);
+  if (!folder.isDirectory() || folder.uid !== process.getuid() || (folder.mode & 0o022)) throw new Error("Expected a directory");
   const file = join(dir, "claude.json");
   const last = previous(file);
   // Claude Code redraws the status line between requests. The same figures do not prove a new reading.

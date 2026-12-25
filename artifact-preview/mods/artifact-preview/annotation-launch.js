@@ -1,8 +1,8 @@
 // Native tasks and the optional browser editor use the same private, content-bound review file. Only the open file and selected
 // agent metadata cross this boundary. In particular, do not serialise Herdr's full agent or view state.
 import { agents, appHome, exec, terminals } from "herdr";
-import { exists, mkdir, unlink, writeFile } from "fs/promises";
-import { CACHE, NAME, enc, sha1, runSh } from "./host.js";
+import { exists, unlink, writeFile } from "fs/promises";
+import { CACHE, NAME, enc, sha1, runSh, secureCache } from "./host.js";
 import { clean, nameOf } from "./links.js";
 import { RENDER_HTML_SCRIPT } from "./scripts.js";
 import { fileUrl, MAX_SHOT_HEIGHT, exitMessage } from "./render.js";
@@ -146,7 +146,7 @@ export async function annotationTask(view, native, recipient = null) {
   const text = view.shown.text;
   const created = [];
   try {
-    await mkdir(directory, { recursive: true });
+    await secureCache("annotations");
     const prepare = await runSh(
       'command -v bun >/dev/null || exit 7; [ ! -L "$1" ] && chmod 700 "$1"',
       [directory],

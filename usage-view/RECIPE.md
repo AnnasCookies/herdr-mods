@@ -1,33 +1,47 @@
-# Usage
+# Crewdesk · Usage & limits
 
-Find the subscription nearest its limit, see how fast you are using it and compare time left with allowance left. Usage displays the readings you supply in a small JSON file. Use the optional Claude Code status line, connect another quota writer, or try the included sample.
+Choose which harness to use next. Compare Claude Code, Codex, Agy and Grok quotas, see what resets first and refresh supported plans without keeping a conversation open.
 
 ![Usage](preview.png)
 
 ## What you see
 
-- A 32 px header shows **Usage**, controls for sorting and connected machines when available, Refresh and a pop-out or close button.
-- An 8 px status dot and a 14 px headline flag the tightest limit. A line beneath gives the reset time and, when two or more providers have current figures, suggests the one with the most room.
-- Gemini, Claude, OpenAI and Grok each have a card with their icon, plan, reading age and a row for each allowance. Below 560 px the cards stack. In a wider panel they sit two by two.
-- Each 5 px bar fills to the percentage used. Its tick marks the share of the period already gone. The theme's accent changes to the working colour at 70% and the blocked colour at 90%. A forecast can turn the bar to the working colour earlier. Old readings fade and reset windows show a dash.
+**Use … first** names the harness with the most headroom. The percentage beside it is the remaining allowance in its main window. **Next** lists alternatives. A separate warning flags an allowance that could run out early. When the panel cannot establish spare capacity it explains why.
+
+Each bar shows the share **used**. Its tick shows the share of time elapsed. A bar well past its tick can be a warning even at a modest percentage. Hover for the source, reading age and reset details. The cards stack below 560 px. [See the 320 px sidebar](docked.png). The sort button switches between ranked and fixed order.
 
 ## How it behaves
 
-Open **Provider usage & quota** in the palette. Refresh reads the snapshot again. The panel polls every 45 seconds while visible and pauses while hidden. Hover a bar for the amount left, the reset time and any projected run-out time. Hover the provider heading for the reading's age and source.
+The panel compares quota used with time elapsed in the longest window and penalises fast spending in shorter windows. Close scores favour the earlier reset. Stale, failed, exhausted or conflicting readings cannot earn first place. **Demo** figures can illustrate a ranking on their own but cannot authorise a crew.
 
-In the wider view the sort button switches between fixed order and most room first. When Herdr has named machines, the monitor button switches between this computer alone and all available machines. Readings from the other machines only appear while that option is on. The panel prefers usable, recent figures and never adds machines together. Different current reset times can indicate two accounts.
+Choose **Plan crew** to preview a local team. Save your model choices in `$XDG_CONFIG_HOME/crewdesk/models.json` (normally `~/.config/crewdesk/models.json`). Use **Copy example JSON** or [the example file](../crewdesk/models.example.json) and replace the placeholder IDs. Make the file writable only by you. Reopen the planner to reload it. The planner checks which commands are available locally. It never starts a model or sends prompts.
 
-The headline uses the theme's done colour for calm, working for a warning, blocked for a limit at or above 95%, and dim when no current reading is available. Old warnings use the past tense. These colours describe usage. Agent status and keyboard focus do not change the figures.
+![A local three-seat plan with sample names](planner.png)
+
+**Solo** selects an implementer. **Review** adds one reviewer and **Panel** adds two. **Distinct** requires different providers, **Fallback** allows sharing and **Same** requires it. **Allow unknown** permits missing or old readings only for this preview. Known caps, invalid readings and the reserve still apply. [Launch a crew from your terminal](../crewdesk/README.md) using the complete download. The launcher checks local snapshots again.
 
 ## Built from
 
-Copy `mods/usage-view/` into the `mods/` directory of your Herdr home. It opens in its own 640 × 580 window or as a block with `"content": { "mod": "usage-view" }`. It needs no custom props. A vertical panel holds the header, notices and a scrolling column containing the summary and cards. The shared drawing helpers in `kit.js` use the theme, provider icons and Herdr's shipped workspace controls. The mod includes its own refresh, sort, panel and pop-out icons.
+Copy `mods/usage-view/` into your Herdr home’s `mods/` folder. Choose **Provider usage & quota** in the palette or add `"content": {"mod":"usage-view"}` to a layout. The window opens at 640 × 580. The panel uses Herdr’s theme, provider icons, overlays, machine list and visibility state. It saves preferences and last local readings in mod storage and publishes an attention mark to the tab bar.
 
-`main.js` uses Herdr's `exec` to run a fixed `sh` command with `wc` and `head`. The public `sources.js` reads `$XDG_STATE_HOME/herdr-usage/usage.json`, defaulting to `$HOME/.local/state/herdr-usage/usage.json`. It also checks for the optional Claude snapshot, `claude.json`, beside that file. Each selected machine reads its own files through Herdr. The mod makes no provider requests, runs no quota writer, and needs no sign-in. It uses `machines`, `window`, `layout`, `props`, `panes` and `focused` to decide which readings to request, `settings` and `theme` for display and `openOverlay` and `closeOverlay` for the window. It remembers preferences and the last local readings in mod storage. `shared` and `setShared` expose an attention mark and its reset time to other panels.
+`main.js` uses Herdr’s `exec` to run a fixed Unix shell reader every 45 seconds while visible. `sources.js` reads from `$XDG_STATE_HOME/herdr-usage/` (normally `~/.local/state/herdr-usage/`). No account or writer is required to open the panel. The monitor button opts into reading connected machines and makes them available for a manual refresh. Figures from different machines are never added together. Keep it off for different accounts. Crew planning uses local files only.
+
+### Get real readings
+
+| Harness | Source | With the conversation closed |
+| --- | --- | --- |
+| Agy | [Agy usage command](https://antigravity.google/docs/cli/commands/usage/) via `agy --no-server usage --json` | Reads Gemini five-hour and weekly buckets. Excludes third-party models |
+| Grok | [Grok 2 usage command](https://forum.cursor.com/t/enable-grok-usage-json-for-plan-usage-limits-outside-the-interactive-tui/181335) via `grok usage --json` | Reads a complete weekly result. Grok 1 is skipped even if it lists the command |
+| Claude Code | Optional [status line](#use-claude-code-readings) or your own writer | Shows the latest snapshot. Only new readings advance its age |
+| Codex | Your own `usage.json` writer | Shows the latest snapshot. Refresh cannot create new figures |
+
+**Refresh** asks supported Agy and Grok CLIs for quota and rereads local files. **Read now** checks one provider. Install Bun and sign in with the relevant CLI first. The commands may contact the provider or its local service. They run outside your project without a prompt. A missing CLI, unsupported response or failed request leaves the last good file untouched. The panel reports a short error without displaying CLI output.
+
+**Auto refresh** starts off. Turn it on to check missing or ageing Agy and Grok readings on this computer only while Usage is visible, at most once per provider every five minutes. Turn it off to go back to file reads only. No timer service is installed. The panel saves only the timestamp, window lengths, percentages and resets in `agy.json` and `grok.json` with owner-only access. No CLI output, account names or sign-in data go into those files.
 
 ### Try it
 
-This shell example uses Bun to write **sample figures** with reset times relative to now. It stops if the file already exists. Open Usage or click Refresh afterwards.
+This shell example uses Bun to write **sample figures** with reset times relative to now. It stops if the file already exists. Open Usage or wait for its next automatic file read. Leave **Auto refresh** off and avoid **Refresh** for an offline demo.
 
 ```sh
 bun --no-env-file -e '
@@ -58,9 +72,9 @@ The optional `claude-statusline.js` runs under Bun as a [Claude Code status line
 }
 ```
 
-The command receives Claude Code's status line JSON on standard input. It prints a compact line such as `5h 27% · 7d 42%` and saves only the reading time, percentages, window lengths and reset times to `herdr-usage/claude.json` with owner-only permissions. It does not open transcripts, inspect logins or contact a provider. No helper runs inside Herdr.
+The command receives Claude Code's status line JSON on standard input. It prints a compact line such as `5h 27% · 7d 42%` and saves only the reading time, percentages, window lengths and reset times to `herdr-usage/claude.json` with owner-only permissions. It does not open transcripts, inspect logins or contact a provider.
 
-Claude Code can supply `rate_limits.five_hour` and `rate_limits.seven_day` after a subscriber's first response. If neither window arrives, the command prints `Claude` and leaves the previous file alone. Repeated identical values keep their original time. The helper file takes precedence for Claude, even when it has aged. The other cards always use `usage.json`. Use only one writer per file.
+Claude Code can supply `rate_limits.five_hour` and `rate_limits.seven_day` after a subscriber's first response. If neither window arrives, the command prints `Claude` and leaves the previous file alone. Repeated identical values keep their original time. For overlapping sources real readings beat demo data. A current cap wins until reset, then the newest usable reading wins. Use only one writer per file.
 
 ### Supply your own readings
 
@@ -80,13 +94,13 @@ Have your quota tool replace the file atomically when it obtains new figures. Ke
 ## Watch out
 
 - The panel needs a Unix shell and readable, regular files of at most 64 KiB each. Use an absolute state folder. The collector refuses links at the file and its immediate parent. Exit 2 means a link, 3 an invalid path, unreadable file or wrong file type, and 4 an oversized file.
-- Without a writer the example stays a snapshot. Refresh cannot renew it. Readings older than 10 minutes (15 for Grok), or dated more than five minutes ahead, cannot earn a recommendation. A malformed replacement can leave the last good reading visible with a warning.
+- Without a writer the example stays a snapshot. A successful CLI check can supply a real reading. Readings older than 10 minutes (15 for Grok), or dated more than five minutes ahead, cannot earn a recommendation. A malformed replacement can leave the last good reading visible with a warning.
 - A reset more than 35 days from the reading is invalid. A forecast uses average consumption so far and requires at least 10% of both time and quota gone with consumption at least ten percentage points ahead of the clock.
 - One card represents one subscription per provider. Leave the monitor off when machines use different accounts.
 
 ## Done when
 
 1. `herdr-app check` on the installed mod exits successfully. A fresh installation shows the setup hint and no invented figures.
-2. With no Claude helper file the sample produces four Demo cards. Claude shows 84% and prompts a warning. Resize across 560 px to check both layouts.
-3. Replace a reading with 100% and refresh. Its active account-wide limit leads the summary. Once it resets, the row shows a dash.
+2. With no other quota files the sample produces four Demo cards. Claude shows 84% and prompts a warning. Resize across 560 px to check both layouts.
+3. Replace a reading with 100% and refresh. The warning names the active limit and the recommendation skips that harness. Once it resets, the row shows a dash.
 4. Run `bun test` from the exported Usage folder to exercise the collector and quota calculations on synthetic data.

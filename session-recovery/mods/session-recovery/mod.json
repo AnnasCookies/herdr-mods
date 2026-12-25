@@ -7,7 +7,7 @@
       "title": "Session recovery",
       "command": "mod.open",
       "args": { "name": "session-recovery" },
-      "words": "recovery reboot resume compare snapshot agent terminal"
+      "words": "crewdesk recovery reboot resume compare snapshot agent terminal"
     }
   ]
 }

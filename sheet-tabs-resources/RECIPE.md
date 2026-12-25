@@ -1,6 +1,6 @@
-# Sheet tabs and side panel
+# Crewdesk · Sheet tabs & side panel
 
-Keep Files, Changes, Resources, Preview and your agent tools one click away in the same side panel. Install the five panels listed below for the complete layout. The illustration uses sample tabs and machine data.
+Keep Files, Changes, Resources, Preview and the agent tools one click away. This tab bar brings the five Crewdesk panels into a single sidebar with an example layout.
 
 ![Sheet tabs and side panel](preview.png)
 
@@ -18,7 +18,7 @@ Select a view to show it. Select it again to hide it. **Side panel** commands in
 
 1. Copy `mods/sheet-tabs-resources/` into the app’s mods directory. The tab bar itself runs no external programs, reads no personal files and makes no network calls. The panels it opens have their own permissions. Read [the access table](../README.md#what-the-mods-can-access) first.
 2. For the supplied layout also install `resource-tree`, `artifact-preview`, `agent-tree`, `usage-view` and `session-recovery` from their separate folders. To use fewer, leave their blocks out of the layout’s `panel-body` stack. Remove the link handler too if leaving out Preview.
-3. Copy `layouts/panels.json` into your layouts folder under a free name. Choose it with `herdr-app do layout.switch --name panels`. Your existing layout is still available.
+3. Copy `examples/panels.json` into your layouts folder under a free name. Choose it with `herdr-app do layout.switch --name panels`. Your existing layout is still available.
 
 The example adapts Herdr’s main layout, keeping the shipped sheet sidebar, pane frames, Files and Changes. `main.js` and `sidebar.js` use Herdr’s sheet tabs, tab and pane lists, theme, layout settings, window controls and menu overlays. The SVG feet and layout preview come from the shipped sheet tabs. `side.js` handles the panel, its pop-up and the optional strip. `panel.js` and `estate.js` decide which views fit. The strip uses `{"part":"strip"}` in a separate block when a layout already supplies a tab bar.
 

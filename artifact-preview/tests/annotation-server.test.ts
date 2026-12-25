@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error TS7016: the mod ships as plain JavaScript.
-import { createAnnotationServer } from "../mods/artifact-preview/annotation-server.js";
+import { browserEntry, createAnnotationServer } from "../mods/artifact-preview/annotation-server.js";
 
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -58,6 +58,20 @@ async function editor(file: ReturnType<typeof fixture> & { picture?: string }, o
     });
   return { origin, hash, auth, get, post };
 }
+
+test("the opener only gets a private local file without the bearer or document path", async () => {
+  const source = fixture();
+  const { origin, hash } = await editor(source);
+  const entry = browserEntry(source.directory, origin + "/" + hash);
+  const file = new URL(entry.target);
+  expect(file.protocol).toBe("file:");
+  expect(entry.target).not.toContain(hash.slice(1));
+  expect(entry.target).not.toContain(source.path);
+  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expect(readFileSync(file, "utf8")).toContain(origin + "/" + hash);
+  entry.remove();
+  expect(existsSync(file)).toBe(false);
+});
 
 test("only the opening’s fragment grants access, with no source path in the main document", async () => {
   const file = fixture();

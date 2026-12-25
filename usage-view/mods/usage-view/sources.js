@@ -1,14 +1,14 @@
-// Read only the two small quota snapshots. Their writers own any provider sign-in.
-// This module never runs that writer or sends the file to a provider.
 import { DEFAULT_POLICY, EMPTY_LOCAL, PROVIDERS, clean, isObject, isPct, json, meter, reading, timeOf, withWindows } from "./usage.js";
 
-export const AUTO_REMOTE = false;
-export const PROBES = {};
-export const PROBE_TIP = {};
-export const GEMINI_HINT = null;
-export const SETUP_HINT = "Add a quota snapshot in herdr-usage/usage.json under your state folder. See the Usage recipe for an example.";
-export const REFRESH_TIP = "Read the quota files again on the selected machines.";
+import { preferQuota, quotaReading } from "./quota-probe.js";
+export { BACKGROUND_PROBES, GEMINI_HINT, QUOTA_PROBES as PROBES, PROBE_TIP } from "./quota-probe.js";
 
+export const AUTO_REMOTE = false;
+export const ROSTER_MODELS = null;
+export const SETUP_HINT = "Check Agy or Grok 2 with Refresh, or add a quota snapshot in herdr-usage/usage.json. See the Usage recipe.";
+export const REFRESH_TIP = "Check Agy and Grok 2 with their CLIs, and reread quota files. No prompts or model turns.";
+
+// Reading local snapshots never runs a provider command.
 // Refuse an oversized file, and cap output independently in case a writer is still appending.
 export const COLLECT_SCRIPT = `set -eu
 dir="\${XDG_STATE_HOME:-$HOME/.local/state}/herdr-usage"
@@ -24,7 +24,13 @@ read_snapshot() {
 read_snapshot usage.json
 echo
 echo '@claude'
-read_snapshot claude.json`;
+read_snapshot claude.json
+echo
+echo '@agy'
+read_snapshot agy.json
+echo
+echo '@grok'
+read_snapshot grok.json`;
 
 function parseProvider(provider, data) {
   const unavailable = (reason) => reading(provider, "usage.json", { reason });
@@ -47,8 +53,13 @@ function parseProvider(provider, data) {
   return withWindows(reading(provider, "usage.json", { readAtMs: data.at, plan: clean(data.plan) }), windows);
 }
 
-export function readSources(stdout) {
-  const [snapshot, statusLine, ...extra] = stdout.split("\n@claude\n");
+export function readSources(stdout, nowMs = Date.now()) {
+  const [beforeGrok, grok, ...moreGrok] = stdout.split("\n@grok\n");
+  const [beforeAgy, agy, ...moreAgy] = beforeGrok.split("\n@agy\n");
+  const [snapshot, statusLine, ...extra] = beforeAgy.split("\n@claude\n");
+  if (moreGrok.length || moreAgy.length || (agy === undefined) !== (grok === undefined)) {
+    throw new Error("Incomplete quota snapshots");
+  }
   const data = json(snapshot).value;
   // JSON.parse errors may quote the input. Only send a fixed message to the UI and log.
   if (!isObject(data) || !Object.keys(data).every((id) => PROVIDERS.includes(id))) {
@@ -58,8 +69,11 @@ export function readSources(stdout) {
   if (extra.length || !isObject(helper) || !Object.keys(helper).every((id) => id === "anthropic")) {
     throw new Error("Check the quota snapshot in claude.json");
   }
-  // Prefer live status line data over sample figures while both are installed.
-  if (helper.anthropic !== undefined) data.anthropic = helper.anthropic;
   const readings = Object.fromEntries(PROVIDERS.map((id) => [id, parseProvider(id, data[id])]));
+  if (helper.anthropic !== undefined) {
+    readings.anthropic = preferQuota(readings.anthropic, parseProvider("anthropic", helper.anthropic), nowMs);
+  }
+  readings.google = preferQuota(readings.google, quotaReading("google", agy, readings.google), nowMs);
+  readings.xai = preferQuota(readings.xai, quotaReading("xai", grok, readings.xai), nowMs);
   return { readings, policy: DEFAULT_POLICY, local: EMPTY_LOCAL };
 }

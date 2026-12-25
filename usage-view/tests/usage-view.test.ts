@@ -1,10 +1,10 @@
-import { expect, test } from "bun:test";
+import { expect, mock, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { AUTO_REMOTE, COLLECT_SCRIPT, PROBES, readSources } from "../mods/usage-view/sources.js";
-import { attentionOf, keepLast, mergeSnapshots, providerView, rankProviders, summary } from "../mods/usage-view/usage.js";
+import { ROSTER_MODELS, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, PROBES, readSources } from "../mods/usage-view/sources.js";
+import { HARNESS, attentionOf, keepLast, mergeSnapshots, otherAccount, providerView, rankProviders, recommendation, summary } from "../mods/usage-view/usage.js";
 
 const at = Date.parse("2027-01-01T12:00:00Z");
 const hour = 3_600_000;
@@ -12,12 +12,87 @@ const window = (usedPct: number, hours = 2) => ({ lengthMinutes: 300, usedPct, r
 const sample = (usedPct: number) => ({ at, windows: [window(usedPct)] });
 const read = (fields: object) => readSources(JSON.stringify(fields)).readings;
 
-test("a first launch has no provider commands, no automatic remote reads and no invented values", () => {
+test("reading files needs no provider commands, remote machines or invented values", () => {
   expect(AUTO_REMOTE).toBe(false);
-  expect(PROBES).toEqual({});
+  expect(ROSTER_MODELS).toBeNull();
+  expect(BACKGROUND_PROBES).toEqual(["google", "xai"]);
+  expect(Object.keys(PROBES).sort()).toEqual(["google", "xai"]);
+  expect(COLLECT_SCRIPT).not.toMatch(/\b(?:bun|agy|grok)\s+--/);
   const own = read({});
   expect(providerView(own.openai, { nowMs: at })).toMatchObject({ reason: "no-source", windows: [] });
   expect(summary([providerView(own.anthropic, { nowMs: at })], at).title).toBe("No current readings");
+});
+
+test("the public controller needs separate consent for automatic checks and remote reads", async () => {
+  const storage = new Map<string, string>();
+  const before = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const calls: string[] = [];
+  const tasks: Promise<unknown>[] = [];
+  const cx = { notify() {}, spawn(fn: Function) { tasks.push(fn(cx)); }, timer: { every() {} } };
+  const settle = async () => { while (tasks.length) await tasks.shift(); return calls.splice(0); };
+  const noop = () => null;
+  mock.module("gpui-kit", () => ({ View: class {}, div: noop, svg: noop, image: noop }));
+  mock.module("gpui-base", () => ({ v_flex: noop, h_flex: noop }));
+  mock.module("herdr", () => ({
+    checking: () => false, window: () => ({ visible: true }), props: () => ({ overlay: "demo" }),
+    closeOverlay: noop, openOverlay: noop, focused: noop, layout: noop, panes: noop, settings: noop, theme: noop,
+    shared: noop, setShared: noop, machines: () => [{ name: "other", layout: "ready" }],
+    async exec(_command: string, [, script]: string[], options: { on: string | null }) {
+      const command = script === COLLECT_SCRIPT ? "read" : script === PROBES.google.script ? "Agy" : script === PROBES.xai.script ? "Grok" : "unexpected";
+      calls.push(command + (options.on ? " remote" : ""));
+      return { code: 0, stdout: "{}" };
+    },
+  }));
+  try {
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true, value: { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => storage.set(key, value) },
+    });
+    const { default: Usage } = await import("../mods/usage-view/main.js");
+    const panel = new Usage();
+    panel.init({}, cx);
+    expect(await settle()).toEqual(["read"]);
+    panel.remember({ autoRefresh: true });
+    panel.poll(cx);
+    expect(await settle()).toEqual(["read", "Agy", "Grok", "read"]);
+    panel.remember({ autoRefresh: false, estateFallback: true });
+    panel.poll(cx);
+    expect(await settle()).toEqual(["read", "read remote"]);
+    panel.remember({ estateFallback: false });
+    panel.probe(["google"], cx);
+    expect(await settle()).toEqual(["Agy", "read"]);
+  } finally {
+    if (before) Object.defineProperty(globalThis, "localStorage", before);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+    mock.restore();
+  }
+});
+
+test("recommend the harness with headroom, keeping failed, stale and incomplete readings out", () => {
+  const readings = read({ google: sample(16), anthropic: sample(98), openai: sample(31), xai: sample(39) });
+  const views = Object.values(readings).map((r) => providerView(r, { nowMs: at }));
+  const { first, ranked } = recommendation(views, at);
+  expect(HARNESS[first.provider]).toBe("Agy");
+  expect(ranked.map((v) => HARNESS[v.provider])).toEqual(["Agy", "Codex", "Grok"]);
+  expect(recommendation([first], at + hour).first).toBeNull();
+  for (const problem of [{ failed: "unparseable" }, { otherAccount: "elsewhere" }, { sourceFailed: true }, { readAtMs: null }]) {
+    expect(recommendation([{ ...first, ...problem }], at).first).toBeNull();
+  }
+  const missingReset = read({ google: { at, windows: [{ ...window(2), resetsAt: null }] } }).google;
+  expect(recommendation([providerView(missingReset, { nowMs: at })], at).first).toBeNull();
+});
+
+test("example quotas cannot drive real recommendations, cross-machine conflicts or attention marks", () => {
+  const demo = read({ google: { ...sample(2), plan: "Demo" }, openai: { ...sample(99), plan: "Sample" } });
+  const real = read({ google: { at, windows: [window(49, 1)] }, xai: sample(39) });
+  const examples = Object.values(demo).map((r) => providerView(r, { nowMs: at }));
+  expect(recommendation(examples, at).first).toBeNull();
+  expect(recommendation(examples, at, { demo: true }).first.provider).toBe("google");
+  expect(recommendation([...examples, providerView(real.xai, { nowMs: at })], at).first.provider).toBe("xai");
+  expect(attentionOf(examples).mark).toBeNull();
+  const entries = [{ machine: null, readings: demo }, { machine: "other", readings: real }];
+  const selected = mergeSnapshots(entries, at).google;
+  expect(selected.machine).toBe("other");
+  expect(otherAccount(entries, selected, at)).toBeNull();
 });
 
 test("the reader uses the machine's state folder, refuses links and caps the snapshot", () => {
@@ -113,7 +188,7 @@ test("the optional Claude command saves only quota fields, keeping the original 
   });
   expect(statusLine(home, input).status).toBe(0);
   expect(readFileSync(file, "utf8")).toBe(text);
-  writeFileSync(join(dir, "usage.json"), JSON.stringify({ google: sample(36), anthropic: sample(12) }));
+  writeFileSync(join(dir, "usage.json"), JSON.stringify({ google: sample(36), anthropic: { ...sample(12), plan: "Demo" } }));
   const result = spawnSync("sh", ["-c", COLLECT_SCRIPT], { encoding: "utf8", env: { HOME: home, XDG_STATE_HOME: home, PATH: process.env.PATH } });
   expect(result.status).toBe(0);
   const { readings } = readSources(result.stdout);

@@ -10,7 +10,7 @@ import { deliverAnnotations } from "../mods/artifact-preview/annotation-send.js"
 
 const marker = "PRIVATE_FIXTURE";
 const local = "t17";
-const remote = "studio/t17";
+const remote = "studio/t10r";
 const descriptor = (address = remote) => ({
   path: "/workspace/mock 'name'.html",
   machine: "laptop",
@@ -54,7 +54,7 @@ const ok = (reply: unknown) => ({ code: 0, stdout: JSON.stringify(reply) });
 
 type Reply = { code: number | null; stdout: string };
 type Runner = (args: string[], data?: Buffer) => Reply;
-function rig(first = term(), last = first, reply = ok({ started: true })) {
+function rig(first = term(), last = first, reply = ok({ started: true }), custom = false) {
   const home = mkdtempSync(join(tmpdir(), "review agent-"));
   const root = join(home, ".local", "state", "herdr-review");
   const calls: string[][] = [];
@@ -67,7 +67,7 @@ function rig(first = term(), last = first, reply = ok({ started: true })) {
     const start = args.indexOf("sh");
     if (args[0] !== "exec" || start < 1 || !data) throw new Error("Unexpected call");
     const child = spawnSync("sh", args.slice(start + 1), {
-      env: { HOME: home, PATH: process.env.PATH },
+      env: { HOME: home, PATH: process.env.PATH, ...(custom ? { XDG_STATE_HOME: join(home, "private state") } : {}) },
       cwd: home,
       encoding: "utf8",
       input: data,
@@ -124,6 +124,13 @@ fileTests("remote agent receives only open feedback, explicit edits and private 
   const send = r.calls.at(-1)!;
   expect(send.slice(0, -1)).toEqual(["send", "--json", "--if", "idle", "--", remote]);
   expect(send.at(-1)).toContain(`/${entries[0]}/feedback.json`);
+});
+
+fileTests("a recipient with its own state folder keeps all feedback there", async () => {
+  const r = rig(term(), term(), ok({ started: true }), true);
+  await deliverAnnotations(descriptor(), state, remote, r);
+  expect(readdirSync(join(r.home, "private state", "herdr-review"))).toHaveLength(1);
+  expect(r.calls.at(-1)?.at(-1)).toContain("XDG_STATE_HOME");
 });
 
 fileTests("local agent gets a chunked attachment without a remote route or any source bytes", async () => {

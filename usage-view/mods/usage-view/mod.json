@@ -7,7 +7,7 @@
       "title": "Provider usage & quota",
       "command": "mod.open",
       "args": { "name": "usage-view" },
-      "words": "usage quota headroom claude openai codex gemini grok reset pace"
+      "words": "crewdesk crew model picker plan agy usage quota headroom claude openai codex gemini grok reset pace"
     }
   ]
 }

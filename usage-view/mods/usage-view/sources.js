@@ -4,6 +4,7 @@ import { preferQuota, quotaReading } from "./quota-probe.js";
 export { BACKGROUND_PROBES, GEMINI_HINT, QUOTA_PROBES as PROBES, PROBE_TIP } from "./quota-probe.js";
 
 export const AUTO_REMOTE = false;
+export const AUTO_DEFAULT = false;
 export const ROSTER_MODELS = null;
 export const SETUP_HINT = "Check Agy or Grok 2 with Refresh, or add a quota snapshot in herdr-usage/usage.json. See the Usage recipe.";
 export const REFRESH_TIP = "Check Agy and Grok 2 with their CLIs, and reread quota files. No prompts or model turns.";

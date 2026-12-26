@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROSTER_MODELS, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, PROBES, readSources } from "../mods/usage-view/sources.js";
-import { HARNESS, attentionOf, keepLast, mergeSnapshots, otherAccount, providerView, rankProviders, recommendation, summary } from "../mods/usage-view/usage.js";
+import { HARNESS, attentionOf, displayOrder, moveCard, keepLast, mergeSnapshots, otherAccount, providerView, rankProviders, recommendation, summary } from "../mods/usage-view/usage.js";
 
 const at = Date.parse("2027-01-01T12:00:00Z");
 const hour = 3_600_000;
@@ -79,6 +79,45 @@ test("recommend the harness with headroom, keeping failed, stale and incomplete 
   }
   const missingReset = read({ google: { at, windows: [{ ...window(2), resetsAt: null }] } }).google;
   expect(recommendation([providerView(missingReset, { nowMs: at })], at).first).toBeNull();
+});
+
+test("a 90% weekly allowance cannot win by being fresher than three stale alternatives", () => {
+  const weekly = (usedPct: number, ageHours: number, resetHours: number) => ({
+    at: at - ageHours * hour,
+    windows: [{ ...window(usedPct, resetHours), lengthMinutes: 10080 }],
+  });
+  const readings = read({
+    anthropic: weekly(90, 2 / 60, 151), google: weekly(79, 1, 14),
+    openai: weekly(1, 1, 151), xai: weekly(3, 23, 104),
+  });
+  const cards = () => Object.values(readings).map((r) => providerView(r, { nowMs: at }));
+  expect(recommendation(cards(), at)).toEqual({ first: null, ranked: [] });
+  readings.openai.readAtMs = at;
+  expect(recommendation(cards(), at).first.provider).toBe("openai");
+  readings.google.readAtMs = at;
+  expect(recommendation(cards(), at).ranked.map((v) => v.provider)).toEqual(["google", "openai"]);
+});
+
+test("fast spending in a short window overrides a comfortable week, scoped limits do not", () => {
+  const fast = window(73, 4);
+  const week = { ...window(10, 60), lengthMinutes: 10080 };
+  const choose = (w: object) => {
+    const { google } = read({ google: { at, windows: [week, w] } });
+    return recommendation([providerView(google, { nowMs: at })], at).first;
+  };
+  expect(choose(fast)).toBeNull();
+  expect(choose({ ...fast, model: "extra" }).provider).toBe("google");
+});
+
+test("automatic order follows a new winner in both directions, custom order stays put", () => {
+  const views = Object.values(read({})).map((r) => providerView(r, { nowMs: at }));
+  const [a, b, c, d] = views;
+  const manual = moveCard(views.map((v) => v.provider), a.provider, c.provider);
+  expect(displayOrder(views, [c, a], "first")).toEqual([c, a, b, d]);
+  expect(displayOrder(views, [c, a], "last")).toEqual([d, b, a, c]);
+  expect(displayOrder(views, [b, c], "last")).toEqual([d, a, c, b]);
+  expect(displayOrder(views, [c, a], "manual", manual)).toEqual([b, c, a, d]);
+  expect(displayOrder(views, [a, c], "manual", [b.provider, "bad", b.provider])).toEqual([b, a, c, d]);
 });
 
 test("example quotas cannot drive real recommendations, cross-machine conflicts or attention marks", () => {

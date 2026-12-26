@@ -8,11 +8,11 @@ Choose which harness to use next. Compare Claude Code, Codex, Agy and Grok quota
 
 **Use … first** names the harness with the most headroom. The percentage beside it is the remaining allowance in its main window. **Next** lists alternatives. A separate warning flags an allowance that could run out early. When the panel cannot establish spare capacity it explains why.
 
-Each bar shows the share **used**. Its tick shows the share of time elapsed. A bar well past its tick can be a warning even at a modest percentage. Hover for the source, reading age and reset details. The cards stack below 560 px. [See the 320 px sidebar](docked.png). The sort button switches between ranked and fixed order.
+Each bar shows the share **used**. Its tick shows the share of time elapsed. A bar well past its tick can be a warning even at a modest percentage. Hover for the source, reading age and reset details. The cards stack below 560 px. [See the 320 px sidebar](docked.png). Choose **Best first** to put the recommended harness at the top or **Best last** to put it at the bottom. Both update as readings change. In **Manual**, drag a card onto another to move it into that position. Your order survives a reload and switching between modes. The recommendation stays independent of the card order.
 
 ## How it behaves
 
-The panel compares quota used with time elapsed in the longest window and penalises fast spending in shorter windows. Close scores favour the earlier reset. Stale, failed, exhausted or conflicting readings cannot earn first place. **Demo** figures can illustrate a ranking on their own but cannot authorise a crew.
+The panel compares quota used with time elapsed in the longest window and penalises fast spending in shorter windows. Close scores favour the earlier reset. Stale, failed, exhausted or conflicting readings cannot earn first place. The panel pauses its recommendation during a refresh. A harness is marked **At risk** if any current account window has used at least 90%, is at least ten percentage points ahead of the clock or is forecast to run out early. If all current options are at risk, the panel withholds its recommendation. **Demo** figures can illustrate a ranking on their own but cannot authorise a crew.
 
 Choose **Plan crew** to preview a local team. Save your model choices in `$XDG_CONFIG_HOME/crewdesk/models.json` (normally `~/.config/crewdesk/models.json`). Use **Copy example JSON** or [the example file](../crewdesk/models.example.json) and replace the placeholder IDs. Make the file writable only by you. Reopen the planner to reload it. The planner checks which commands are available locally. It never starts a model or sends prompts.
 
@@ -37,7 +37,7 @@ Copy `mods/usage-view/` into your Herdr home’s `mods/` folder. Choose **Provid
 
 **Refresh** asks supported Agy and Grok CLIs for quota and rereads local files. **Read now** checks one provider. Install Bun and sign in with the relevant CLI first. The commands may contact the provider or its local service. They run outside your project without a prompt. A missing CLI, unsupported response or failed request leaves the last good file untouched. The panel reports a short error without displaying CLI output.
 
-**Auto refresh** starts off. Turn it on to check missing or ageing Agy and Grok readings on this computer only while Usage is visible, at most once per provider every five minutes. Turn it off to go back to file reads only. No timer service is installed. The panel saves only the timestamp, window lengths, percentages and resets in `agy.json` and `grok.json` with owner-only access. No CLI output, account names or sign-in data go into those files.
+**Auto refresh** starts off. Turn it on to check missing or ageing Agy and Grok readings on this computer while Usage is visible. The first file poll after five minutes checks again unless a newer reading has arrived. Automatic checks run at most once per provider every five minutes. Turn it off to go back to file reads only. No timer service is installed. The panel saves only the timestamp, window lengths, percentages and resets in `agy.json` and `grok.json` with owner-only access. No CLI output, account names or sign-in data go into those files.
 
 ### Try it
 

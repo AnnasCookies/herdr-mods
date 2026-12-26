@@ -66,7 +66,7 @@ Check the active model and any trust or sign-in prompts in each new terminal. Ha
 
 ## How limits work
 
-The usual order follows Usage’s comparison of allowance used with time elapsed. A shorter window running ahead of pace can reduce the rank. The default reserve is 5%, so **95% used holds a provider back**. Raise `reservePct` to hold back more. Any live window at that threshold blocks the provider, even on an old reading. A model-specific cap is treated conservatively because labels can be abbreviated.
+The usual order follows Usage’s comparison of allowance used with time elapsed. The picker prefers providers that are on pace. A verified provider marked **At risk** can still fill a seat within the configured reserve. Changing the visual order of the cards never changes the plan. The default reserve is 5%, so **95% used holds a provider back**. Raise `reservePct` to hold back more. Any live window at that threshold blocks the provider, even on an old reading. A model-specific cap is treated conservatively because labels can be abbreviated.
 
 Missing, stale, reset or undated readings cannot prove headroom. The picker excludes them by default. An unreadable or malformed snapshot can stop planning. Readings are snapshots. They cannot reserve capacity. Concurrent agents may reach a limit between samples.
 

@@ -1,5 +1,5 @@
 // Pure planning logic. The picker and the panel use the same clocks, caps and headroom maths.
-import { PROVIDERS, isDemo, isPct, primaryWindow, providerView, recommendation } from "./usage.js";
+import { PROVIDERS, isDemo, isPct, primaryWindow, providerView, rankedCapacity } from "./usage.js";
 
 import { TOOL_PATH } from "./quota-probe.js";
 
@@ -133,7 +133,7 @@ export function planCrew(config, snapshot, installed, { nowMs = Date.now(), allo
     const q = quota.get(v.provider);
     return !q.blocked && !q.unknown && options.some((c) => c.provider === v.provider && installed.includes(c.harness));
   });
-  const order = recommendation(available, nowMs, { local, policy }).ranked.map((v) => v.provider);
+  const order = rankedCapacity(available, nowMs, { local, policy }).map((v) => v.provider);
   const candidates = options.map((entry, index) => {
     const { harness, provider } = entry;
     const q = quota.get(provider);

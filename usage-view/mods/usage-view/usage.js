@@ -399,7 +399,7 @@ export function rankProviders(views) {
  * warn about a limit, but neither establishes that a harness has room now. Keep the selector's
  * pace maths and tie breaks intact, and filter before grouping near ties.
  */
-export function recommendation(views, nowMs, { local = EMPTY_LOCAL, policy = DEFAULT_POLICY, demo = false } = {}) {
+export function rankedCapacity(views, nowMs, { local = EMPTY_LOCAL, policy = DEFAULT_POLICY, demo = false } = {}) {
   const paused = local.off || local.problem || (policy.problem && policy.problem !== "no-source");
   const ranked = paused ? [] : rankProviders(views.filter((v) => {
     if (isDemo(v) !== demo) return false;
@@ -409,8 +409,42 @@ export function recommendation(views, nowMs, { local = EMPTY_LOCAL, policy = DEF
     const w = primaryWindow(v);
     return w && !w.rolled && w.lengthMinutes > 0 && w.resetsAtMs > nowMs;
   }));
-  const first = ranked[0] ?? null;
-  return { first, ranked };
+  // Keep a verified but strained provider behind healthier options for crew
+  // planning. The picker still enforces its own configurable hard reserve.
+  return ranked.sort((a, b) => Number(underPressure(a)) - Number(underPressure(b)));
+}
+
+// A short window can be limiting even when the weekly budget looks healthy.
+// Use the pace band even early in a window, before we can forecast a run-out time.
+export function underPressure(view) {
+  return view.windows.some((w) => !w.scoped && !w.rolled && (
+    w.usedPct >= 90 || w.runOutAtMs != null ||
+    (Number.isFinite(w.elapsedPct) && w.usedPct - w.elapsedPct >= PACE_BAND * 100)
+  ));
+}
+
+export function recommendation(views, nowMs, options) {
+  const ranked = rankedCapacity(views, nowMs, options).filter((v) => !underPressure(v));
+  return { first: ranked[0] ?? null, ranked };
+}
+
+// Manual order is independent of quota rank. Stored lists can come from an
+// older installation, so discard unknown IDs and restore any missing cards.
+export function displayOrder(views, ranked, mode, saved) {
+  const byId = new Map(views.map((v) => [v.provider, v]));
+  const first = mode === "manual" ? (Array.isArray(saved) ? saved : []) : ranked.map((v) => v.provider);
+  const order = [...new Set([...first, ...byId.keys()])].filter((id) => byId.has(id));
+  return (mode === "last" ? order.reverse() : order).map((id) => byId.get(id));
+}
+
+export function moveCard(order, from, to) {
+  const next = [...order];
+  const start = next.indexOf(from), end = next.indexOf(to);
+  if (start >= 0 && end >= 0 && start !== end) {
+    next.splice(start, 1);
+    next.splice(end, 0, from);
+  }
+  return next;
 }
 
 // ── The answer ──────────────────────────────────────────────────────────────────────────────────
@@ -463,9 +497,10 @@ export function summary(views, nowMs, clock = {}) {
   const told = [worst, ...others].filter((l) => l?.old).map((l) => l.view);
   const absent = views.filter((v) => !v.disabled && !current(v));
   const missing = absent.filter((v) => !told.includes(v)).map((v) => v.displayName);
-  // With one provider to rank there is no choice to hint at.
-  const { ranked } = recommendation(views, nowMs);
-  const room = ranked.length > 1 ? ranked[0] : null;
+  // A healthy alternative is useful even when the other current reading is
+  // under pressure. Never direct the user towards a strained provider.
+  const available = rankedCapacity(views, nowMs);
+  const room = available.length > 1 && !underPressure(available[0]) ? available[0] : null;
   const roomWindow = room ? primaryWindow(room) : null;
   const tail = {
     missing: missing.length ? `No current reading for ${missing.join(", ")}` : null,

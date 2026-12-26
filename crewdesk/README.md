@@ -29,7 +29,7 @@ Open **Provider usage & quota** and click **Plan crew**. On the first visit choo
 
 Omitting the preset selects **review**, which starts two terminals on launch. Choose `--preset solo` for just the implementer, `--preset review` for one reviewer or `--preset panel` for two. Role assignments are considered together so the only eligible reviewer stays available for review. The lead is the existing terminal and is excluded from the diversity calculation.
 
-**No readings?** Use `--mode same --allow-unknown` to try the first configured provider that can cover every role. This is an explicit choice for that invocation. It can spend quota you cannot currently measure. With fresh readings the picker still prefers them over unknown capacity. Neither flag overrides a known cap, a disabled provider or a malformed reading.
+**No readings?** Use `--mode same --allow-unknown` to try the first configured provider that can cover every role. This is an explicit choice for that invocation. It can spend quota you cannot currently measure. With fresh readings the picker still prefers them over unknown capacity. In the panel, **Allow unknown** also covers failed refreshes. These seats say **Unknown** and rank after verified capacity. Neither flag overrides a known cap, a disabled provider, a check still in progress or a malformed reading. **Use fallback** appears only when allowing shared providers can fill all roles.
 
 ## Set up your models
 
@@ -66,7 +66,7 @@ Check the active model and any trust or sign-in prompts in each new terminal. Ha
 
 ## How limits work
 
-The usual order follows Usage’s comparison of allowance used with time elapsed. A shorter window running ahead of pace can reduce the rank. The default reserve is 5%, so **95% used holds a provider back**. Raise `reservePct` to hold back more. Any live window at that threshold blocks the provider, even on an old reading. A model-specific cap is treated conservatively because labels can be abbreviated.
+The usual order follows Usage’s comparison of allowance used with time elapsed. The picker prefers providers that are on pace. A verified provider marked **At risk** can still fill a seat within the configured reserve. Changing the visual order of the cards never changes the plan. The default reserve is 5%, so **95% used holds a provider back**. Raise `reservePct` to hold back more. Any live window at that threshold blocks the provider, even on an old reading. A model-specific cap is treated conservatively because labels can be abbreviated.
 
 Missing, stale, reset or undated readings cannot prove headroom. The picker excludes them by default. An unreadable or malformed snapshot can stop planning. Readings are snapshots. They cannot reserve capacity. Concurrent agents may reach a limit between samples.
 

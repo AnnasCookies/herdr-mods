@@ -276,7 +276,7 @@ export function main(argv) {
   };
   const report = { ...plan(), demo, launch: live };
   if (!report.seats.length)
-    report.error = "No complete crew fits this policy. Check readings, installed harnesses and role assignments.";
+    report.error = report.problem + (report.canFallback ? " Use --mode fallback to permit sharing." : "");
   else if (live)
     Object.assign(
       report,

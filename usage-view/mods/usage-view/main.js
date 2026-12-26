@@ -3,13 +3,13 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { checking, exec, machines, setShared, settings, shared, theme } from "herdr";
-import { PAD, TEXT, alpha, badge, button, header, iconButton, levelColour, meter, notice, onScreen, panel, statusDot } from "./kit.js";
+import { PAD, TEXT, alpha, badge, button, header, iconButton, levelColour, meter, notice, onScreen, panel, segments, statusDot } from "./kit.js";
 import {
   DEFAULT_POLICY, EMPTY_LOCAL, HARNESS, PROVIDERS, askOrder, askedInVain, attentionOf, formatAge, formatDuration, formatWhen, hasGap,
-  isDemo, keepLast, mergeSnapshots, otherAccount, primaryWindow, providerView, recommendation, savedReadings, summary,
+  displayOrder, isDemo, keepLast, mergeSnapshots, moveCard, otherAccount, primaryWindow, providerView, rankedCapacity, savedReadings, summary, underPressure,
   whyText, windowName,
 } from "./usage.js";
-import { AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, GEMINI_HINT, PROBES, PROBE_TIP, REFRESH_TIP, SETUP_HINT, readSources } from "./sources.js";
+import { AUTO_DEFAULT, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, GEMINI_HINT, PROBES, PROBE_TIP, REFRESH_TIP, SETUP_HINT, readSources } from "./sources.js";
 
 import { crewPanel, toggleCrew } from "./crew-panel.js";
 
@@ -59,6 +59,7 @@ export default class Usage extends View {
     this.notices = new Map();  // provider id → { at, text }: why its last probe gave nothing
     this.said = null;          // a word about the last click, until the next poll
     this.width = 368;
+    this.drag = null;
     if (checking()) return;
     try { this.slot(null).readings = savedReadings(localStorage.getItem(LAST)); } catch (e) { console.log(`${NAME}: saved readings unreadable: ${e}`); }
     // Herdr need not redraw a panel as it is shown again, so this looks rather than waits for one.
@@ -70,13 +71,25 @@ export default class Usage extends View {
   // Copies with the same props share live storage. Re-check both permissions before a timed
   // refresh or a fallback after a slow probe, so another copy can still turn them off.
   preferences() {
-    try { return JSON.parse(localStorage.getItem(PREFS) ?? "{}") ?? {}; }
-    catch { console.log(`${NAME}: saved preferences unreadable`); return {}; }
+    try {
+      const value = JSON.parse(localStorage.getItem(PREFS) ?? "{}");
+      if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid preferences");
+      return value;
+    }
+    catch { console.log(`${NAME}: saved preferences unreadable`); return { autoRefresh: false }; }
   }
 
   get estate() { return this.preferences().estateFallback === true; }
-  get automatic() { return this.preferences().autoRefresh === true; }
-  get byRank() { return this.preferences().sortByRank !== false; }
+  get automatic() {
+    const setting = this.preferences().autoRefresh;
+    return setting === undefined ? AUTO_DEFAULT : setting === true;
+  }
+
+  get orderMode() {
+    const prefs = this.preferences();
+    if (["first", "last", "manual"].includes(prefs.orderMode)) return prefs.orderMode;
+    return prefs.sortByRank === false ? "manual" : "first";
+  }
 
   remember(change) {
     try {
@@ -104,7 +117,7 @@ export default class Usage extends View {
   /** Reads the caches, only while someone can see the panel. */
   poll(cx) {
     this.lapse();
-    if (!onScreen(NAME)) { this.wasHidden = true; return; }
+    if (!onScreen(NAME)) { this.wasHidden = true; this.drag = null; return; }
     this.wasHidden = false;
     this.polledAt = Date.now();
     this.said = null;
@@ -116,24 +129,26 @@ export default class Usage extends View {
     });
   }
 
-  /** An explicit opt-in covers local Agy and Grok quota commands only. Give an ageing reading one
-   * poll's grace to refresh before it falls out of the ranking. A failed read cannot grant consent. */
+  /** File reads are passive. Only the current adapter's local quota commands can
+   * refresh ageing figures. Each copy shares the same per-provider cooldown. */
   refreshDue(cx) {
     const own = this.state.get(LOCAL);
     if (!own?.ready || own.error || !onScreen(NAME) || !this.automatic || this.local.off || this.local.problem) return;
+    if (this.policy.problem && this.policy.problem !== "no-source") return;
     const now = Date.now();
     const due = BACKGROUND_PROBES.filter((id) => {
-      if (!["google", "xai"].includes(id) || this.local.exhausted[id] > now) return false;
+      if ((id === "openai" && this.local.codexProbe === "off") || this.local.exhausted[id] > now) return false;
       const v = providerView(own.readings[id], { nowMs: now, local: this.local, policy: this.policy });
       const expires = v.readAtMs + this.policy.staleMinutes[id] * 60_000;
-      return !v.disabled && (v.failed || isDemo(v) || hasGap([v]) || expires <= now + POLL_MS);
+      if (v.disabled || (v.exhausted && !v.stale && v.exhaustedUntilMs > now)) return false;
+      return v.failed || isDemo(v) || hasGap([v]) || expires <= now + POLL_MS || now - v.readAtMs >= AUTO_COOLDOWN_MS;
     });
     if (due.length) this.probe(due, cx, false, true);
   }
 
   /** Back on screen after a hidden spell: read now rather than at the next tick. */
   watch(cx) {
-    if (!onScreen(NAME)) this.wasHidden = true;
+    if (!onScreen(NAME)) { this.wasHidden = true; this.drag = null; }
     else if (this.wasHidden && Date.now() - this.polledAt > RESHOW_MS) this.poll(cx);
   }
 
@@ -265,6 +280,7 @@ export default class Usage extends View {
       cx.notify();
     }
     for (const w of waiting) this.probing.delete(w.id);
+    if (waiting.length) cx.notify();
   }
 
   /** A read that starts after the probe: one already under way may have read the old cache. */
@@ -324,9 +340,6 @@ export default class Usage extends View {
     const actions = [button(t, "uv-crew-toggle", this.crew ? "Close plan" : "Plan crew", (cx) => toggleCrew(this, cx),
       { tip: "Preview a crew using this computer’s models.json and quota files. Starts no agents.", strong: Boolean(this.crew) })];
     if (this.probing.size) actions.push(statusDot(t, "working"));
-    if (this.width >= 310) actions.push(iconButton(t, "uv-sort", `mods/${NAME}/sort.svg`, this.byRank ? "Most room first. Click for a fixed order." : "Fixed order. Click to put the most room first.", (cx) => {
-      this.remember({ sortByRank: !this.byRank }); cx.notify();
-    }, { on: this.byRank }));
     if (machines().some((m) => m.name)) actions.push(iconButton(t, "uv-estate", "monitor",
       !AUTO_REMOTE ? (this.estate ? "Reading all connected machines. Click to read only this computer." : "Reading only this computer. Click to include connected machines in reads and manual refreshes.")
         : this.estate ? "Reading every machine each time. Click to ask them only when a reading is missing or old here."
@@ -344,12 +357,12 @@ export default class Usage extends View {
   /** A provider's glyph, with a contrasting backing in both light and dark themes. */
   icon(t, id, large = false) {
     const { path, tint } = ICONS[id];
-    const size = large ? 26 : 15;
-    return div().size(large ? 42 : 23).flex_none().rounded(large ? 11 : 6).bg(large ? t.background : t.raised)
+    const size = large ? 32 : 23;
+    return div().size(large ? 48 : 32).flex_none().rounded(large ? 12 : 8).bg(large ? t.background : t.raised)
       .flex().items_center().justify_center().child(tint ? svg(path).size(size).text_color(t.foreground) : image(path).size(size));
   }
 
-  noPick(t, views) {
+  noPick(t, views, pressured) {
     const enabled = views.filter((v) => !v.disabled);
     let title = "No current recommendation";
     let detail = "Refresh to compare current quotas with known reset times.";
@@ -359,6 +372,14 @@ export default class Usage extends View {
     } else if (this.local.problem || this.state.get(LOCAL)?.error || (this.policy.problem && this.policy.problem !== "no-source")) {
       title = "Recommendation paused";
       detail = "Waiting for a successful read of this computer’s settings and usage.";
+    } else if (this.probing.size) {
+      title = "Checking quotas…";
+      detail = "Waiting for current readings before choosing a harness.";
+    } else if (pressured.length) {
+      title = pressured.length === 1 ? "Go easy on " + HARNESS[pressured[0].provider] : "No clear first choice";
+      detail = pressured.length === 1 && enabled.length > 1
+        ? "Quota is running low or ahead of pace. Refresh to check the alternatives."
+        : "Current quotas are low or running ahead of pace. Check the reset times below.";
     } else if (enabled.every((v) => v.exhausted && !v.stale && !v.failed && !v.sourceFailed)) {
       title = "No headroom available";
       detail = "Every enabled harness has reached its limit. Check the reset times below.";
@@ -373,7 +394,7 @@ export default class Usage extends View {
   /** Lead with an action. The amount left and the reset refer to the same account-wide window. */
   answer(t, views, pick, nowMs, wide) {
     const { first, ranked } = pick;
-    if (!first) return this.noPick(t, views);
+    if (!first) return this.noPick(t, views, pick.pressured);
     const w = primaryWindow(first);
     const left = `${Math.round(w.remainingPct)}%`;
     const span = windowName(w).toLowerCase();
@@ -409,14 +430,51 @@ export default class Usage extends View {
           .child(div().font_medium().child(HARNESS[v.provider]))))));
   }
 
+  orderControls(t, mode, ids, wide) {
+    const modes = [["first", "Best first"], ["last", "Best last"], ["manual", "Manual"]];
+    return h_flex().px(PAD).gap(7).items_center().flex_none()
+      .child(svg("mods/" + NAME + "/sort.svg").size(14).flex_none().text_color(t.muted))
+      .child(segments(t, "uv-sort", modes, mode, (next, cx) => {
+        this.drag = null;
+        const prefs = this.preferences();
+        const change = { orderMode: next };
+        if (next === "manual" && !Array.isArray(prefs.manualOrder)) change.manualOrder = ids;
+        this.remember(change);
+        cx.notify();
+      }))
+      .when(wide, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(TEXT.small).text_color(t.muted)
+        .child(mode === "manual" ? "Drag cards to reorder" : "Follows quota changes")));
+  }
+
+  dragOver(id, cx) {
+    if (!this.drag || this.drag.over === id) return;
+    this.drag.over = id;
+    cx.notify();
+  }
+
+  finishDrag(cx, cancel = false) {
+    if (!this.drag) return;
+    const { ids, from, over } = this.drag;
+    this.drag = null;
+    if (!cancel && over && from !== over && this.orderMode === "manual") {
+      this.remember({ manualOrder: moveCard(ids, from, over) });
+    }
+    cx.notify();
+  }
+
+  grip(t) {
+    return h_flex().gap(2).flex_none().children([0, 1].map(() =>
+      v_flex().gap(2).children([0, 1, 2].map(() => div().size(3).rounded_full().bg(t.muted)))));
+  }
+
   /** Keep access to provider commands both visible and reversible. */
   controls(t, wide) {
     const on = this.automatic;
     const label = `Auto refresh ${on ? "on" : "off"}`;
-    const tip = "Allow local Agy and Grok quota commands while Usage is visible. Checks missing or ageing readings at most once every five minutes per harness.";
+    const tip = "Check " + BACKGROUND_PROBES.map((id) => HARNESS[id]).join(", ") + " on this computer while visible. At most once every five minutes per harness.";
     return h_flex().flex_none().px(PAD).gap(8).items_center()
       .child(div().flex_1().min_w(0).font_medium().text_size(TEXT.title).child("Harness limits"))
-      .when(wide, (el) => el.child(div().text_size(TEXT.small).text_color(t.muted).child("Agy and Grok")))
+      .when(wide, (el) => el.child(div().text_size(TEXT.small).text_color(t.muted).child("Every 5 min")))
       .child(h_flex().id("uv-auto").gap(7).px(8).h(25).rounded(7).items_center().flex_none()
         .bg(on ? alpha(t.accent, 0.13) : t.raised).cursor_pointer().hover((el) => el.bg(t.hover))
         .accessibility_label(label).tooltip(tip).on_mouse_down("left", (_ev, cx) => cx.stop_propagation())
@@ -426,7 +484,7 @@ export default class Usage extends View {
           if (this.automatic) this.poll(cx);
           cx.notify();
         })
-        .child(div().text_size(TEXT.small).font_medium().child(wide ? label : "Auto refresh Agy + Grok"))
+        .child(div().text_size(TEXT.small).font_medium().child(wide ? label : "Auto refresh · 5 min"))
         .child(h_flex().w(22).h(13).rounded(7).px(2).items_center().bg(on ? t.accent : t.dim)
           .when(on, (el) => el.justify_end())
           .child(div().size(9).rounded_full().bg(on ? t.accent_foreground : t.background))));
@@ -511,11 +569,13 @@ export default class Usage extends View {
     if (v.otherAccount) return ["Check account", t.working];
     if (v.status === "rolled") return ["Reset", t.muted];
     if (v.status !== "ok") return ["Unknown", t.muted];
+    if (this.probing.has(v.provider)) return ["Checking", t.muted];
+    if (underPressure(v)) return ["At risk", t.working];
     if (!rank) return ["Unranked", t.muted];
     return [rank === 1 ? "First choice" : `#${rank}`, rank === 1 ? t.accent : t.muted];
   }
 
-  provider(t, v, nowMs, wide, rank) {
+  provider(t, v, nowMs, wide, rank, manual, ids) {
     const id = v.provider;
     const usable = v.windows.length > 0;
     const busy = this.probing.has(id);
@@ -534,20 +594,38 @@ export default class Usage extends View {
       this.vain(v), ...more,
     ].filter(Boolean).join(" · ");
     const best = rank === 1;
+    const dragging = manual && this.drag?.from === id;
+    const target = manual && this.drag?.over === id && !dragging;
     const fast = fastSpend(v);
     const pace = fast ? "Ahead of pace" : v.slack > 0.02 ? "Below pace" : "On pace";
+    const showPace = rank || (v.status === "ok" && !v.failed && !v.sourceFailed && !v.otherAccount && !busy && underPressure(v));
     return v_flex().id(`uv-card-${id}`).min_w(0).p(11).gap(4).rounded(9).border(1)
-      .bg(best ? alpha(t.accent, 0.045) : t.surface).border_color(best ? alpha(t.accent, 0.46) : t.border)
+      .bg(target ? alpha(t.accent, 0.17) : best ? alpha(t.accent, 0.045) : t.surface)
+      .border_color(target ? t.accent : best ? alpha(t.accent, 0.46) : t.border)
+      .when(manual, (el) => el.cursor_grab()
+        .when(dragging, (e) => e.opacity(0.6).cursor_grabbing())
+        .on_mouse_down("left", (_event, cx) => {
+          cx.stop_propagation();
+          this.drag = { from: id, over: id, ids };
+          cx.notify();
+        })
+        .on_mouse_move((event, cx) => {
+          if (this.drag && event.pressed_button === "left") this.dragOver(id, cx);
+        })
+        .on_hover((inside, cx) => {
+          if (!inside && this.drag?.over === id) this.dragOver(null, cx);
+        }))
       .when(wide, (el) => el.flex_1().flex_basis(0))
       .when(!wide, (el) => el.flex_none().mx(PAD))
-      .child(h_flex().id(`uv-head-${id}`).h(24).gap(7).items_center().min_w(0).tooltip(from)
+      .child(h_flex().id(`uv-head-${id}`).h(33).gap(7).items_center().min_w(0).tooltip(manual ? "Drag this card to another position" : from)
+        .when(manual, (el) => el.child(this.grip(t)))
         .child(this.icon(t, id))
         .child(div().flex_none().font_semibold().text_size(13).child(HARNESS[id]))
         .child(div().flex_1().min_w(0).truncate().text_size(TEXT.small).text_color(t.muted).child(plan))
-        .child(badge(t, label, colour)))
+        .child(badge(t, target ? "Drop here" : label, target ? t.accent : colour)))
       .children(v.windows.map((w, i) => this.window(t, v, w, i, nowMs)))
-      .when(Boolean(source || ask || rank), (el) => el.child(h_flex().gap(6).items_center().mt(2).text_size(TEXT.small)
-        .when(Boolean(rank), (row) => row
+      .when(Boolean(source || ask || showPace), (el) => el.child(h_flex().gap(6).items_center().mt(2).text_size(TEXT.small)
+        .when(Boolean(showPace), (row) => row
           .child(div().size(6).rounded_full().bg(fast ? t.working : t.done))
           .child(div().text_color(fast ? t.working : t.muted).child(pace)))
         .child(div().flex_1().min_w(0).truncate().text_right().text_color(v.stale ? t.working : t.muted).child(source))
@@ -582,12 +660,21 @@ export default class Usage extends View {
     const views = this.viewsOf(this.entries(), nowMs);
     const readings = views.filter((v) => v.windows.length);
     const demo = readings.length > 0 && readings.every(isDemo);
-    const pick = recommendation(own?.error ? [] : views, nowMs, { local: this.local, policy: this.policy, demo });
-    const ranked = pick.ranked;
-    const order = this.byRank ? [...ranked, ...views.filter((v) => !ranked.includes(v))] : views;
-    const blocks = order.map((v) => this.provider(t, v, nowMs, wide, ranked.indexOf(v) + 1));
+    const capacity = rankedCapacity(own?.error ? [] : views, nowMs, { local: this.local, policy: this.policy, demo });
+    const ranked = this.probing.size ? [] : capacity.filter((v) => !underPressure(v));
+    const pick = { first: ranked[0], ranked, pressured: capacity.filter(underPressure) };
+    const mode = this.orderMode;
+    const manual = mode === "manual";
+    const order = displayOrder(views, capacity, mode, this.preferences().manualOrder);
+    const ids = order.map((v) => v.provider);
+    const blocks = order.map((v) => this.provider(t, v, nowMs, wide, ranked.indexOf(v) + 1, manual, ids));
     const alert = summary(views.filter((v) => demo || !isDemo(v)), nowMs);
     return panel(t, "usage-view")
+      .when(manual, (el) => el
+        .on_window_mouse_up("left", (_event, cx) => this.finishDrag(cx))
+        .on_window_mouse_move((event, cx) => {
+          if (this.drag && event.pressed_button !== "left") this.finishDrag(cx, true);
+        }))
       .on_size_change((size, cx) => {
         // Reported in window pixels, so the zoom comes off before it is compared with ours.
         const width = size.width / (settings().zoom || 1);
@@ -598,13 +685,17 @@ export default class Usage extends View {
       .when(!waiting, (el) => el.child(v_flex().id("uv-cards").flex_1().min_h(0).overflow_y_scrollbar().pt(5).pb(12).gap(9)
         .when(Boolean(this.crew), (el) => el.child(crewPanel(t, this.crew, own?.ready && !own.error ? {
           readings: own.readings, local: this.local, policy: this.policy,
-          unavailable: PROVIDERS.filter((id) => this.vain(own.readings[id]) || this.probing.has(id)),
-        } : null, nowMs)))
+          // A completed refresh with no new figures leaves quota unknown. A refresh
+          // still running may return a cap, so wait before offering that provider.
+          unavailable: [...this.probing],
+          refreshFailed: PROVIDERS.filter((id) => this.vain(own.readings[id])),
+        } : null, nowMs, wide)))
         .child(this.answer(t, views, pick, nowMs, wide))
         .when(!["calm", "none"].includes(alert.kind), (e) => e.child(notice(t, "uv-warning",
           [alert.title, alert.detail, alert.more].filter(Boolean).join(" · "), alert.kind === "out" ? t.blocked : t.working)))
         .children(this.problems(t))
         .child(this.controls(t, wide))
+        .child(this.orderControls(t, mode, ids, wide))
         .when(!wide, (e) => e.children(blocks))
         .when(wide, (e) => e
           .child(h_flex().flex_none().mx(PAD).gap(9).items_stretch().children(blocks.slice(0, 2)))

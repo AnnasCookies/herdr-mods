@@ -29,7 +29,7 @@ Open **Provider usage & quota** and click **Plan crew**. On the first visit choo
 
 Omitting the preset selects **review**, which starts two terminals on launch. Choose `--preset solo` for just the implementer, `--preset review` for one reviewer or `--preset panel` for two. Role assignments are considered together so the only eligible reviewer stays available for review. The lead is the existing terminal and is excluded from the diversity calculation.
 
-**No readings?** Use `--mode same --allow-unknown` to try the first configured provider that can cover every role. This is an explicit choice for that invocation. It can spend quota you cannot currently measure. With fresh readings the picker still prefers them over unknown capacity. Neither flag overrides a known cap, a disabled provider or a malformed reading.
+**No readings?** Use `--mode same --allow-unknown` to try the first configured provider that can cover every role. This is an explicit choice for that invocation. It can spend quota you cannot currently measure. With fresh readings the picker still prefers them over unknown capacity. In the panel, **Allow unknown** also covers failed refreshes. These seats say **Unknown** and rank after verified capacity. Neither flag overrides a known cap, a disabled provider, a check still in progress or a malformed reading. **Use fallback** appears only when allowing shared providers can fill all roles.
 
 ## Set up your models
 

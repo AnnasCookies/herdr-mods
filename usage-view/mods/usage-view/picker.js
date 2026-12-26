@@ -72,8 +72,11 @@ export function modelArgs({ harness, model }) {
   return [harness, ...(harness === "codex" ? ["--no-daemon"] : []), "--model", model];
 }
 
-// A stale cap still rules a provider out until its reset. Never treat a failed read,
-// malformed snapshot, clock error or disabled route as permission to spend.
+// These outcomes convey missing information, never evidence of headroom.
+const missingQuota = new Set(["no-source", "no-windows", "no-percentage", "meter-3p", "meter-missing"]);
+
+// A stale cap still rules a provider out until its reset. Check hard exclusions
+// before considering the user's opt-in, even if a later refresh failed.
 function assess(view, reservePct, allowUnknown, nowMs, limits) {
   if (isDemo(view)) {
     return { reason: "sample reading", blocked: true };
@@ -88,15 +91,16 @@ function assess(view, reservePct, allowUnknown, nowMs, limits) {
     // conservative and hold this family even if only a model-specific window is full.
     return { reason: capped.some((w) => w.scoped) ? "model limit" : "limit or reserve reached", blocked: true };
   }
-  if (
-    view.disabled ||
-    view.failed ||
-    view.sourceFailed ||
-    view.otherAccount ||
-    view.ahead ||
-    (view.reason && !["no-source", "no-windows"].includes(view.reason))
-  ) {
-    return { reason: "disabled or unreliable reading", blocked: true };
+  if (view.disabled) return { reason: "disabled in settings", blocked: true };
+  if (view.sourceFailed) return { reason: "checking quota", blocked: true };
+  if (view.otherAccount) return { reason: "conflicting accounts", blocked: true };
+  if (view.ahead) return { reason: "reading dated in the future", blocked: true };
+  if (view.reason === "probe-off") return { reason: "quota check switched off", blocked: true };
+  if ([view.failed, view.reason].some((reason) => reason && !missingQuota.has(reason))) {
+    return { reason: "invalid quota reading", blocked: true };
+  }
+  if (view.refreshFailed || view.failed) {
+    return { reason: "refresh failed", blocked: !allowUnknown, unknown: true };
   }
   const w = primaryWindow(view);
   if (!view.stale && !view.reason && view.status === "ok" && Number.isFinite(view.slack)
@@ -113,8 +117,12 @@ function assess(view, reservePct, allowUnknown, nowMs, limits) {
  */
 export function planCrew(config, snapshot, installed, { nowMs = Date.now(), allowUnknown = false } = {}) {
   const { options, preset, mode, reservePct } = parseConfig(config);
-  const { readings, policy, local, unavailable = [] } = snapshot;
-  const views = PROVIDERS.map((id) => ({ ...providerView(readings[id], { nowMs, policy, local }), sourceFailed: unavailable.includes(id) }));
+  const { readings, policy, local, unavailable = [], refreshFailed = [] } = snapshot;
+  const views = PROVIDERS.map((id) => ({
+    ...providerView(readings[id], { nowMs, policy, local }),
+    sourceFailed: unavailable.includes(id),
+    refreshFailed: refreshFailed.includes(id),
+  }));
   requireRule(!local.problem && (!policy.problem || policy.problem === "no-source") && !local.off, "Usage settings are unavailable or switched off.");
   const quota = new Map(
     views.map((view) => [view.provider, assess(view, reservePct, allowUnknown, nowMs, readings[view.provider].otherLimits ?? [])]),
@@ -166,6 +174,20 @@ export function planCrew(config, snapshot, installed, { nowMs = Date.now(), allo
     }
   }
   visit([], new Set(), 0);
+
+  // With sharing allowed, each role only needs one eligible candidate. Offer
+  // that change explicitly without silently relaxing the user's chosen policy.
+  const empty = groups.findIndex((group) => !group.length);
+  const canFallback = !best && empty === -1 && mode !== "fallback";
+  let problem = null;
+  if (!best) {
+    const count = new Set(groups.flat().map((c) => c.provider)).size;
+    if (!count) problem = "No providers are eligible for this crew.";
+    else if (empty >= 0) problem = "No eligible model for the " + presets[preset][empty] + " role.";
+    else if (mode === "same") problem = "No single provider covers every role.";
+    else if (count < groups.length) problem = "Distinct needs " + groups.length + " providers. " + count + (count === 1 ? " is" : " are") + " available.";
+    else problem = "The eligible models cannot cover these roles on separate providers.";
+  }
   const seats = (best?.seats ?? []).map(({ harness, model, provider, unknown, reason }, i) => ({
     role: presets[preset][i],
     harness,
@@ -180,6 +202,8 @@ export function planCrew(config, snapshot, installed, { nowMs = Date.now(), allo
     reservePct,
     allowUnknown,
     seats,
+    problem,
+    canFallback,
     explanation:
       "Keep at least " +
       reservePct +
@@ -200,7 +224,7 @@ export function planCrew(config, snapshot, installed, { nowMs = Date.now(), allo
           : "shared provider",
     excluded: candidates
       .filter((c) => c.blocked)
-      .map(({ harness, model, reason }) => ({ harness, model, reason })),
+      .map(({ harness, provider, model, reason }) => ({ harness, provider, model, reason })),
   };
 }
 

@@ -54,6 +54,36 @@ test("shared reviewers require an explicit policy and always show their actual f
   expect(families(plan(fresh, { mode: "fallback" }))).toEqual(["openai", "anthropic"]);
 });
 
+test("failed refreshes need opt-in and cannot turn old data into a fresh recommendation", () => {
+  const snapshot = { ...readSources(JSON.stringify(fresh)), refreshFailed: ["anthropic", "xai"] };
+  const crew = { models, preset: "panel", mode: "strict" };
+  const strict = planCrew(crew, snapshot, harnesses, { nowMs });
+  expect(strict).toMatchObject({ seats: [], canFallback: true, problem: "Distinct needs 3 providers. 2 are available." });
+  const allowed = planCrew(crew, snapshot, harnesses, { nowMs, allowUnknown: true });
+  expect(families(allowed)).toEqual(["openai", "google", "anthropic"]);
+  expect(allowed.seats[2]).toMatchObject({ reason: "refresh failed", unknown: true });
+  expect(allowed.diversity).toBe("distinct providers");
+  expect(allowed.canFallback).toBe(false);
+  const fallback = planCrew({ ...crew, mode: "fallback" }, snapshot, harnesses, { nowMs, allowUnknown: true });
+  expect(fallback.seats.every((s: any) => !s.unknown)).toBe(true);
+});
+
+test("a failed refresh cannot hide a live cap, disabled harness, pending check or invalid data", () => {
+  for (const pct of [95, 100, 101]) {
+    const snapshot = { ...readSources(JSON.stringify({ ...fresh, anthropic: read(pct, 30) })),
+      refreshFailed: ["anthropic","xai","google"], unavailable: ["google"] };
+    snapshot.local = { ...snapshot.local, disabled: ["xai"] };
+    const result = planCrew({models, preset: "panel"}, snapshot, harnesses, {nowMs, allowUnknown:true});
+    expect(result.seats).toEqual([]);
+    expect(result.excluded.map((c: any) => c.reason)).toEqual([
+      pct === 101 ? "invalid quota reading" : "limit or reserve reached", "checking quota", "disabled in settings",
+    ]);
+  }
+  const role = plan({}, {models: [{...models[0], roles: ["implementer"]}]}, true);
+  expect(role.canFallback).toBe(false);
+  expect(role.problem).toBe("No eligible model for the reviewer role.");
+});
+
 test("stale, incomplete and absent readings never masquerade as spare quota", () => {
   const data = { openai: read(4, 25), google: read(1, 1, 300, null), xai: read(15, 1, null, null) };
   expect(plan(data, { mode: "fallback" }).seats).toEqual([]);

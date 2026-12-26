@@ -598,8 +598,11 @@ export default class Usage extends View {
       .when(!waiting, (el) => el.child(v_flex().id("uv-cards").flex_1().min_h(0).overflow_y_scrollbar().pt(5).pb(12).gap(9)
         .when(Boolean(this.crew), (el) => el.child(crewPanel(t, this.crew, own?.ready && !own.error ? {
           readings: own.readings, local: this.local, policy: this.policy,
-          unavailable: PROVIDERS.filter((id) => this.vain(own.readings[id]) || this.probing.has(id)),
-        } : null, nowMs)))
+          // A completed refresh with no new figures leaves quota unknown. A refresh
+          // still running may return a cap, so wait before offering that provider.
+          unavailable: [...this.probing],
+          refreshFailed: PROVIDERS.filter((id) => this.vain(own.readings[id])),
+        } : null, nowMs, wide)))
         .child(this.answer(t, views, pick, nowMs, wide))
         .when(!["calm", "none"].includes(alert.kind), (e) => e.child(notice(t, "uv-warning",
           [alert.title, alert.detail, alert.more].filter(Boolean).join(" · "), alert.kind === "out" ? t.blocked : t.working)))

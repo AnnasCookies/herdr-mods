@@ -49,7 +49,7 @@ export function toggleCrew(view, cx) {
   });
 }
 
-export function crewPanel(t, state, snapshot, nowMs) {
+export function crewPanel(t, state, snapshot, nowMs, wide) {
   const box = v_flex().id("uv-crew").mx(PAD).p(12).gap(8).flex_none().rounded(10).bg(t.surface).border(1).border_color(t.border);
   const copy = (label, text) => button(t, "uv-copy", label, (cx) => {
     try { cx.write_to_clipboard(text); state.message = "Copied"; }
@@ -74,7 +74,7 @@ export function crewPanel(t, state, snapshot, nowMs) {
     .child(segments(t, "uv-mode", modes, state.mode, pick("mode"))))
     .child(note(t, policy[state.mode] + " Keep " + (state.config.reservePct ?? 5) + "% in reserve."))
     .child(row().child(button(t, "uv-unknown", state.allowUnknown ? "Allow unknown ✓" : "Allow unknown", (cx) => pick("allowUnknown")(!state.allowUnknown, cx),
-      { strong: state.allowUnknown, tip: "Permit unknown or stale quota for this preview. A known limit still blocks a provider." }))
+      { strong: state.allowUnknown, tip: "Include missing, stale or failed refreshes last. Known limits and disabled providers still apply." }))
       .child(note(t, state.allowUnknown ? "May spend unmeasured quota" : "Fresh readings only", state.allowUnknown ? t.working : t.muted)));
   if (!snapshot) return box.child(note(t, "Waiting for a successful local quota read.", t.working));
   let plan;
@@ -83,20 +83,33 @@ export function crewPanel(t, state, snapshot, nowMs) {
   } catch (error) {
     return box.child(note(t, error instanceof PickerError ? error.message : "Unable to check the crew against local quotas.", t.working));
   }
-  if (!plan.seats.length) box.child(note(t, "No complete crew fits. Check roles, quotas and installed harnesses.", t.working));
-  else {
+  if (!plan.seats.length) {
+    box.child(row().child(note(t, plan.problem, t.working))
+      .when(plan.canFallback, (el) => el.child(button(t, "uv-use-fallback", "Use fallback", (cx) => pick("mode")("fallback", cx),
+        { tip: "Allow the same provider to fill multiple seats in this preview." }))));
+  } else {
     for (const [i, seat] of plan.seats.entries()) {
-      box.child(h_flex().items_center().h(30).px(8).gap(6).rounded(7).bg(t.raised)
+      const model = div().min_w(0).truncate().tooltip(seat.model).child(seat.model);
+      const line = h_flex().items_center().gap(6)
         .child(note(t, i ? "Reviewer " + i : "Implementer").w(66).flex_none())
         .child(div().font_medium().text_color(t.accent).flex_none().child(HARNESS[seat.provider]))
-        .child(div().min_w(0).flex_1().text_right().truncate().tooltip(seat.model).child(seat.model))
-        .when(seat.unknown, (el) => el.child(note(t, seat.reason, t.working))));
+        .when(wide, (el) => el.child(model.flex_1().text_right()))
+        .when(!wide, (el) => el.child(div().flex_1()))
+        .when(seat.unknown, (el) => el.child(note(t, seat.reason === "stale" ? "Stale" : "Unknown", t.working).flex_none()
+          .tooltip(seat.reason === "refresh failed" ? "The last quota refresh failed." : "Quota could not be verified.")));
+      box.child(v_flex().px(8).py(6).gap(2).rounded(7).bg(t.raised).child(line)
+        .when(!wide, (el) => el.child(model.text_size(TEXT.small).text_color(t.muted))));
     }
-    const text = plan.seats.map((s) => [s.role, HARNESS[s.provider], s.model, s.reason].join(" · ")).join("\n");
+    const text = plan.seats.map((seat) => {
+      const quota = seat.reason === "refresh failed" ? "unknown (refresh failed)" : seat.reason;
+      return [seat.role, HARNESS[seat.provider], seat.model, quota].join(" · ");
+    }).join("\n");
     box.child(row().child(copy("Copy plan", plan.diversity + "\n" + text))
       .child(note(t, plan.diversity, plan.diversity === "shared provider" ? t.working : t.accent))
       .when(Boolean(state.message), (e) => e.child(note(t, state.message))));
   }
-  for (const [harness, reason] of new Map(plan.excluded.map((c) => [c.harness, c.reason]))) box.child(note(t, harness + " · " + reason));
+  for (const [provider, reason] of new Map(plan.excluded.map((c) => [c.provider, c.reason]))) {
+    box.child(note(t, HARNESS[provider] + " · " + reason));
+  }
   return box;
 }

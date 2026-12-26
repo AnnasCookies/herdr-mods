@@ -18,7 +18,7 @@ Choose **Plan crew** to preview a local team. Save your model choices in `$XDG_C
 
 ![A local three-seat plan with sample names](planner.png)
 
-**Solo** selects an implementer. **Review** adds one reviewer and **Panel** adds two. **Distinct** requires different providers, **Fallback** allows sharing and **Same** requires it. **Allow unknown** permits missing or old readings only for this preview. Known caps, invalid readings and the reserve still apply. [Launch a crew from your terminal](../crewdesk/README.md) using the complete download. The launcher checks local snapshots again.
+**Solo** selects an implementer. **Review** adds one reviewer and **Panel** adds two. **Distinct** requires different providers, **Fallback** allows sharing and **Same** requires it. **Allow unknown** permits missing, stale or unsuccessfully refreshed quota only for this preview. The planner uses verified providers first. Known caps, disabled providers, invalid readings and the reserve still apply. **Distinct** keeps providers separate until you choose **Use fallback**, offered only when it can fill the crew. [Launch a crew from your terminal](../crewdesk/README.md) using the complete download. The launcher checks local snapshots again.
 
 ## Built from
 

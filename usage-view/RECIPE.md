@@ -18,13 +18,32 @@ Choose **Plan crew** to preview a local team. Save your model choices in `$XDG_C
 
 ![A local three-seat plan with sample names](planner.png)
 
-**Solo** selects an implementer. **Review** adds one reviewer and **Panel** adds two. **Distinct** requires different providers, **Fallback** allows sharing and **Same** requires it. **Allow unknown** permits missing, stale or unsuccessfully refreshed quota only for this preview. The planner uses verified providers first. Known caps, disabled providers, invalid readings and the reserve still apply. **Distinct** keeps providers separate until you choose **Use fallback**, offered only when it can fill the crew. [Launch a crew from your terminal](../crewdesk/README.md) using the complete download. The launcher checks local snapshots again.
+**Solo** selects an implementer. **Review** adds one reviewer and **Panel** adds two. **Distinct** requires different providers, **Fallback** allows sharing and **Same** requires it. **Allow unknown** permits missing, stale or unsuccessfully refreshed quota only for this preview. The planner uses verified providers first. Known caps, disabled providers, invalid readings and the reserve still apply. **Distinct** keeps providers separate until you choose **Use fallback**, offered only when it can fill the crew. [Launch a crew from your terminal](../crewdesk/README.md) using the complete download. The launcher checks local snapshots again. Use `--check-on workstation` to select the same linked computer.
+
+## Choose a quota source
+
+Use one computer where the provider tools are already signed in. The examples call it **workstation**. Replace that name with a linked machine from your own Herdr setup.
+
+1. On the computer running the panel, check `hc machine ls`. If you already use `ssh workstation` and have not linked it yet, run `hc machine add workstation` and follow Herdr’s prompts. The panel never creates a connection or asks for a password.
+2. On the chosen computer, install the tools or quota writers for the providers you use. Check **Get real readings** below. The mod itself only needs installing on the computer showing Usage. For fallback, set up any local providers you want available too.
+3. In **Usage → Check on**, select the machine by name. Choose **Refresh** once. Look for its name and the age on each card. **Local** means the panel used this computer’s file. The selection survives a reload.
+4. Optionally turn on **Auto refresh**. It runs the supported checks first on the named machine while the panel is visible. If a provider cannot supply an update there, only that provider falls back to the current computer.
+
+![Choosing a computer for quota checks](source.png)
+
+| Choice | What happens |
+| --- | --- |
+| **This computer** | The initial setting. Reads and checks stay local. Select it again to turn off access to linked machines. |
+| **A machine by name** | Prefers a current reading there, even if a local file is newer. A missing, stale or failed reading falls back locally. If the link drops, the choice is remembered and checked again when it reconnects. No third computer is queried. |
+| **All connected** | Compares snapshots across linked machines. Manual checks can try other machines. Automatic checks and the crew planner use the local computer. |
+
+Use the same provider accounts on both computers. If a card stays on **Local**, check that `hc machine ls` shows a working link and that the provider can report quota in a shell on the selected machine. Figures are never added together. A known active cap still counts. **Plan crew** uses the selected quotas with your local models and commands. Choosing a source never transfers credentials or starts an agent on it. Herdr carries the fixed reader and the quota files over its existing connection. Keep those files limited to the fields below.
 
 ## Built from
 
 Copy `mods/usage-view/` into your Herdr home’s `mods/` folder. Choose **Provider usage & quota** in the palette or add `"content": {"mod":"usage-view"}` to a layout. The window opens at 640 × 580. The panel uses Herdr’s theme, provider icons, overlays, machine list and visibility state. It saves preferences and last local readings in mod storage and publishes an attention mark to the tab bar.
 
-`main.js` uses Herdr’s `exec` to run a fixed Unix shell reader every 45 seconds while visible. `sources.js` reads from `$XDG_STATE_HOME/herdr-usage/` (normally `~/.local/state/herdr-usage/`). No account or writer is required to open the panel. The monitor button opts into reading connected machines and makes them available for a manual refresh. Figures from different machines are never added together. Keep it off for different accounts. Crew planning uses local files only.
+`main.js` uses Herdr’s `exec` to run a fixed Unix shell reader every 45 seconds while visible. `sources.js` reads from `$XDG_STATE_HOME/herdr-usage/` (normally `~/.local/state/herdr-usage/`). No account or writer is required to open the panel. Each computer resolves its own state folder. The panel saves the chosen machine name and preferences locally.
 
 ### Get real readings
 
@@ -35,9 +54,9 @@ Copy `mods/usage-view/` into your Herdr home’s `mods/` folder. Choose **Provid
 | Claude Code | Optional [status line](#use-claude-code-readings) or your own writer | Shows the latest snapshot. Only new readings advance its age |
 | Codex | Your own `usage.json` writer | Shows the latest snapshot. Refresh cannot create new figures |
 
-**Refresh** asks supported Agy and Grok CLIs for quota and rereads local files. **Read now** checks one provider. Install Bun and sign in with the relevant CLI first. The commands may contact the provider or its local service. They run outside your project without a prompt. A missing CLI, unsupported response or failed request leaves the last good file untouched. The panel reports a short error without displaying CLI output.
+**Refresh** asks supported Agy and Grok CLIs for quota and rereads the selected snapshots. For Claude Code and Codex, the public build reads the files supplied by your writers. **Read now** checks one provider. Install Bun and sign in with the relevant CLI first. The commands may contact the provider or its local service. They run outside your project without a prompt. A missing CLI, unsupported response or failed request leaves the last good file untouched. The panel reports a short error without displaying CLI output.
 
-**Auto refresh** starts off. Turn it on to check missing or ageing Agy and Grok readings on this computer while Usage is visible. The first file poll after five minutes checks again unless a newer reading has arrived. Automatic checks run at most once per provider every five minutes. Turn it off to go back to file reads only. No timer service is installed. The panel saves only the timestamp, window lengths, percentages and resets in `agy.json` and `grok.json` with owner-only access. No CLI output, account names or sign-in data go into those files.
+**Auto refresh** starts off. Turn it on to check missing or ageing Agy and Grok readings on the selected computer while Usage is visible. The first file poll after five minutes checks again unless a newer reading has arrived. Automatic checks run at most once per provider every five minutes. Turn it off to go back to file reads only. No timer service is installed. The panel saves only the timestamp, window lengths, percentages and resets in `agy.json` and `grok.json` with owner-only access. No CLI output, account names or sign-in data go into those files.
 
 ### Try it
 
@@ -96,7 +115,7 @@ Have your quota tool replace the file atomically when it obtains new figures. Ke
 - The panel needs a Unix shell and readable, regular files of at most 64 KiB each. Use an absolute state folder. The collector refuses links at the file and its immediate parent. Exit 2 means a link, 3 an invalid path, unreadable file or wrong file type, and 4 an oversized file.
 - Without a writer the example stays a snapshot. A successful CLI check can supply a real reading. Readings older than 10 minutes (15 for Grok), or dated more than five minutes ahead, cannot earn a recommendation. A malformed replacement can leave the last good reading visible with a warning.
 - A reset more than 35 days from the reading is invalid. A forecast uses average consumption so far and requires at least 10% of both time and quota gone with consumption at least ten percentage points ahead of the clock.
-- One card represents one subscription per provider. Leave the monitor off when machines use different accounts.
+- One card represents one subscription per provider. Select **This computer** when machines use different accounts.
 
 ## Done when
 

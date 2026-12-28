@@ -76,12 +76,12 @@ export function crewPanel(t, state, snapshot, nowMs, wide) {
     .child(row().child(button(t, "uv-unknown", state.allowUnknown ? "Allow unknown ✓" : "Allow unknown", (cx) => pick("allowUnknown")(!state.allowUnknown, cx),
       { strong: state.allowUnknown, tip: "Include missing, stale or failed refreshes last. Known limits and disabled providers still apply." }))
       .child(note(t, state.allowUnknown ? "May spend unmeasured quota" : "Fresh readings only", state.allowUnknown ? t.working : t.muted)));
-  if (!snapshot) return box.child(note(t, "Waiting for a successful local quota read.", t.working));
+  if (!snapshot) return box.child(note(t, "Waiting for quota readings.", t.working));
   let plan;
   try {
     plan = planCrew({ ...state.config, mode: state.mode, preset: state.preset }, snapshot, state.installed, { nowMs, allowUnknown: state.allowUnknown });
   } catch (error) {
-    return box.child(note(t, error instanceof PickerError ? error.message : "Unable to check the crew against local quotas.", t.working));
+    return box.child(note(t, error instanceof PickerError ? error.message : "Unable to check the crew against current quotas.", t.working));
   }
   if (!plan.seats.length) {
     box.child(row().child(note(t, plan.problem, t.working))

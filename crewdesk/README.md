@@ -15,7 +15,7 @@ The first command picks Codex and Claude from example data. In the second, two p
 
 ## Plan inside Herdr
 
-Open **Provider usage & quota** and click **Plan crew**. On the first visit choose **Copy example JSON**, follow the setup below and reopen the planner. Choose **Solo**, **Review** or **Panel**, then **Distinct**, **Fallback** or **Same**. **Copy plan** copies the roles and models as plain text. Nothing starts. The local CLI rechecks the plan before launching. It cannot see a remote panel or an unsaved choice in the UI.
+Open **Provider usage & quota** and click **Plan crew**. On the first visit choose **Copy example JSON**, follow the setup below and reopen the planner. Choose **Solo**, **Review** or **Panel**, then **Distinct**, **Fallback** or **Same**. **Copy plan** copies the roles and models as plain text. Nothing starts. The panel uses the [selected quota source](../usage-view/RECIPE.md#choose-a-quota-source). The CLI rechecks the plan before launching. It has its own explicit source option and cannot see your panel preferences.
 
 ![A three-seat plan in Herdr with fictional model names](../usage-view/planner.png)
 
@@ -38,7 +38,7 @@ Keep `crewdesk/` and `usage-view/` beside each other. The picker imports modules
 1. Copy [models.example.json](models.example.json) to `$XDG_CONFIG_HOME/crewdesk/models.json` (normally `~/.config/crewdesk/models.json`). Create the directory first. Only you should have write access to the folder and file. Remove harnesses you do not use. Replace each placeholder with a model ID accepted by the installed CLI. Use the full Agy model identifier, including its effort suffix when required.
 2. Use only `claude`, `codex`, `agy` and `grok`. The picker fixes the command and provider family for each. Configure `model` by ID only, without flags, prompt text or credentials. Model availability and sign-in are checked by your harness at startup.
 3. To separate roles, give one entry `"roles": ["implementer"]` and another `"roles": ["reviewer"]`. Omitting roles permits both. The first compatible model per provider and role wins. Remove a provider's entries to exclude it.
-4. Supply [quota snapshots](../usage-view/RECIPE.md). The picker only reads local files. It never asks a provider for a reading. Remove any sample figures before running a real plan. Readings labelled Demo, sample, example, synthetic or fixture are excluded even with `--allow-unknown`.
+4. Supply [quota snapshots](../usage-view/RECIPE.md). The CLI reads local files by default. It never asks a provider for a reading. Remove any sample figures before running a real plan. Readings labelled Demo, sample, example, synthetic or fixture are excluded even with `--allow-unknown`.
 
 Use the absolute path to the downloaded picker from **the project you want the crew to work in**. Set `picker` and `models` for your chosen locations.
 
@@ -50,6 +50,16 @@ bun --no-env-file "$picker" --config "$models" --dry-run
 bun --no-env-file "$picker" --config "$models" --mode fallback --json
 bun --no-env-file "$picker" --config "$models" --mode same --allow-unknown
 ```
+
+### Use a linked quota source
+
+When the computer where you keep quota files is called **workstation** in `hc machine ls`, you can plan with its snapshots from another computer.
+
+```sh
+bun --no-env-file "$picker" --config "$models" --check-on workstation --dry-run
+```
+
+Include the same `--check-on workstation` when launching. Herdr runs a fixed read-only quota command on the selected computer. Stale or missing figures fall back to your local files, provider by provider. The report identifies which providers used the link. A known cap still blocks selection. The model list, installation checks, project and new terminals stay local. The demo never connects to another machine.
 
 ## Start the selected agents
 

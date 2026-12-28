@@ -6,10 +6,10 @@ import { checking, exec, machines, setShared, settings, shared, theme } from "he
 import { PAD, TEXT, alpha, badge, button, header, iconButton, levelColour, meter, notice, onScreen, panel, segments, statusDot } from "./kit.js";
 import {
   DEFAULT_POLICY, EMPTY_LOCAL, HARNESS, PROVIDERS, askOrder, askedInVain, attentionOf, formatAge, formatDuration, formatWhen, hasGap,
-  displayOrder, isDemo, keepLast, mergeSnapshots, moveCard, otherAccount, primaryWindow, providerView, rankedCapacity, savedReadings, summary, underPressure,
+  displayOrder, isDemo, keepLast, selectSource, moveCard, otherAccount, primaryWindow, providerView, rankedCapacity, savedReadings, summary, underPressure,
   whyText, windowName,
 } from "./usage.js";
-import { AUTO_DEFAULT, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, GEMINI_HINT, PROBES, PROBE_TIP, REFRESH_TIP, SETUP_HINT, readSources } from "./sources.js";
+import { AUTO_DEFAULT, AUTO_REMOTE, DEFAULT_MACHINE, BACKGROUND_PROBES, COLLECT_SCRIPT, GEMINI_HINT, PROBES, PROBE_TIP, REFRESH_TIP, SETUP_HINT, readSources } from "./sources.js";
 
 import { crewPanel, toggleCrew } from "./crew-panel.js";
 
@@ -42,6 +42,7 @@ const ICONS = {
   openai: { path: "icons/codex.svg", tint: false },
   xai: { path: "icons/grok.svg", tint: true },
 };
+const validMachine = (value) => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(value);
 const keyOf = (machine) => machine ?? LOCAL;
 const fastSpend = (v) => v.slack < -0.02 || v.windows.some((w) => !w.scoped && w.runOutAtMs !== null);
 /** One bounded line: an error can carry a program's own words. */
@@ -60,6 +61,8 @@ export default class Usage extends View {
     this.said = null;          // a word about the last click, until the next poll
     this.width = 368;
     this.drag = null;
+    this.sourceOpen = false;
+    this.route = null;
     if (checking()) return;
     try { this.slot(null).readings = savedReadings(localStorage.getItem(LAST)); } catch (e) { console.log(`${NAME}: saved readings unreadable: ${e}`); }
     // Herdr need not redraw a panel as it is shown again, so this looks rather than waits for one.
@@ -76,10 +79,45 @@ export default class Usage extends View {
       if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid preferences");
       return value;
     }
-    catch { console.log(`${NAME}: saved preferences unreadable`); return { autoRefresh: false }; }
+    catch { console.log(`${NAME}: saved preferences unreadable`); return { autoRefresh: false, checkMachine: null }; }
   }
 
-  get estate() { return this.preferences().estateFallback === true; }
+  get preferred() {
+    const { checkMachine } = this.preferences();
+    if (checkMachine === undefined) return DEFAULT_MACHINE;
+    return validMachine(checkMachine) ? checkMachine : null;
+  }
+
+  get estate() { return !this.preferred && this.preferences().estateFallback === true; }
+
+  // Only names returned by Herdr are allowed as execution targets. Nothing
+  // typed in a preference becomes shell text or creates a machine link.
+  linked() { return machines().filter((m) => validMachine(m.name)); }
+
+  activeSource() {
+    const name = this.preferred;
+    return name && this.linked().some((m) => m.name === name && m.layout === "ready") ? name : null;
+  }
+
+  routeId() {
+    const preferred = this.preferred;
+    return preferred ? "via:" + preferred + ":" + (this.activeSource() ? "ready" : "offline") : this.estate ? "all" : "local";
+  }
+
+  get probeStore() { return this.preferred ? STORE + ":" + this.routeId() : STORE; }
+
+  canRead(machine) {
+    if (machine === null) return true;
+    return this.estate ? this.linked().some((m) => m.name === machine && m.layout === "ready") : machine === this.activeSource();
+  }
+
+  chooseSource(machine, all, cx) {
+    if (machine !== null && !this.linked().some((m) => m.name === machine)) return;
+    this.remember({ checkMachine: machine, estateFallback: all });
+    this.sourceOpen = false;
+    this.poll(cx);
+    cx.notify();
+  }
   get automatic() {
     const setting = this.preferences().autoRefresh;
     return setting === undefined ? AUTO_DEFAULT : setting === true;
@@ -110,7 +148,7 @@ export default class Usage extends View {
 
   slot(machine) {
     const k = keyOf(machine);
-    if (!this.state.has(k)) this.state.set(k, { readings: null, error: null, tried: 0, pending: null });
+    if (!this.state.has(k)) this.state.set(k, { readings: null, error: null, tried: 0, pending: null, rejected: new Map() });
     return this.state.get(k);
   }
 
@@ -121,24 +159,38 @@ export default class Usage extends View {
     this.wasHidden = false;
     this.polledAt = Date.now();
     this.said = null;
+    const route = this.routeId();
+    if (this.route !== route) this.notices.clear();
+    this.route = route;
+    const source = this.activeSource();
+    const remote = source && this.slot(source);
+    const retry = remote && (!remote.error || this.polledAt - remote.tried >= FAR_BACKOFF_MS);
     cx.spawn(async (cx) => {
-      await this.collect(null);
+      // Local settings govern the planner. Read the fallback cache alongside
+      // the preferred one, without running a second set of quota commands.
+      const reads = retry ? [this.collect(source), this.collect(null)] : [this.collect(null)];
+      await Promise.all(reads);
+      if (this.routeId() !== route) return;
       cx.notify();
       this.refreshDue(cx);
-      this.collectOthers(cx);
+      if (!onScreen(NAME)) { this.wasHidden = true; this.polledAt = 0; return; }
+      if (this.estate) this.collectOthers(cx);
     });
   }
 
-  /** File reads are passive. Only the current adapter's local quota commands can
+  /** File reads are passive. Only the current adapter’s quota commands can
    * refresh ageing figures. Each copy shares the same per-provider cooldown. */
   refreshDue(cx) {
     const own = this.state.get(LOCAL);
     if (!own?.ready || own.error || !onScreen(NAME) || !this.automatic || this.local.off || this.local.problem) return;
     if (this.policy.problem && this.policy.problem !== "no-source") return;
     const now = Date.now();
+    const preferred = this.activeSource();
+    const remote = preferred && this.slot(preferred);
+    const check = remote?.ready && !remote.error ? remote : own;
     const due = BACKGROUND_PROBES.filter((id) => {
       if ((id === "openai" && this.local.codexProbe === "off") || this.local.exhausted[id] > now) return false;
-      const v = providerView(own.readings[id], { nowMs: now, local: this.local, policy: this.policy });
+      const v = providerView(check.readings[id], { nowMs: now, local: this.local, policy: this.policy });
       const expires = v.readAtMs + this.policy.staleMinutes[id] * 60_000;
       if (v.disabled || (v.exhausted && !v.stale && v.exhaustedUntilMs > now)) return false;
       return v.failed || isDemo(v) || hasGap([v]) || expires <= now + POLL_MS || now - v.readAtMs >= AUTO_COOLDOWN_MS;
@@ -149,7 +201,7 @@ export default class Usage extends View {
   /** Back on screen after a hidden spell: read now rather than at the next tick. */
   watch(cx) {
     if (!onScreen(NAME)) { this.wasHidden = true; this.drag = null; }
-    else if (this.wasHidden && Date.now() - this.polledAt > RESHOW_MS) this.poll(cx);
+    else if ((this.route !== null && this.route !== this.routeId()) || (this.wasHidden && Date.now() - this.polledAt > RESHOW_MS)) this.poll(cx);
   }
 
   /** Takes the mark down once its limit has reset. Needs no read, so a hidden copy does it too. */
@@ -199,16 +251,15 @@ export default class Usage extends View {
     }
   }
 
-  /** Asks the other machines when a provider has no usable reading here, or always when told to. */
+  /** The optional comparison mode retains the previous multi-machine view. */
   collectOthers(cx) {
     // The panel can be hidden while this computer's read was under way. That poll was cut short, so
     // it doesn't hold off the read when the panel comes back.
     if (!onScreen(NAME)) { this.wasHidden = true; this.polledAt = 0; return; }
-    const own = this.state.get(LOCAL)?.readings;
-    if (!this.estate && (!AUTO_REMOTE || (own && !hasGap(this.viewsOf([{ machine: null, readings: own }], Date.now()))))) return;
+    if (!this.estate) return;
     const now = Date.now();
-    for (const m of machines()) {
-      if (!m.name || m.layout === "unavailable") continue;
+    for (const m of this.linked()) {
+      if (m.layout !== "ready") continue;
       const st = this.slot(m.name);
       if (st.pending || (st.error && now - st.tried < FAR_BACKOFF_MS)) continue;
       cx.spawn(async (cx) => { await this.collect(m.name); cx.notify(); });
@@ -220,7 +271,7 @@ export default class Usage extends View {
     if (!onScreen(NAME) || this.local.problem) return;
     const now = Date.now();
     // Shared by every copy of the panel, so a docked one and a window don't each ask.
-    const last = shared(`${STORE}.probed`) ?? {};
+    const last = shared(`${this.probeStore}.probed`) ?? {};
     const able = ids.filter((id) => PROBES[id] && !this.probing.has(id) && !this.local.disabled.includes(id));
     const cooldown = automatic ? AUTO_COOLDOWN_MS : PROBE_COOLDOWN_MS;
     const due = able.filter((id) => force || now - (last[id] ?? 0) >= cooldown);
@@ -231,13 +282,20 @@ export default class Usage extends View {
       cx.notify();
       return;
     }
-    setShared(`${STORE}.probed`, { ...last, ...Object.fromEntries(due.map((id) => [id, now])) });
+    setShared(`${this.probeStore}.probed`, { ...last, ...Object.fromEntries(due.map((id) => [id, now])) });
     this.said = null;
     for (const id of due) { this.probing.add(id); this.notices.delete(id); }
     cx.notify();
+    const route = this.routeId();
     cx.spawn(async (cx) => {
-      await this.ask(due, cx, automatic);
-      if (!automatic) this.collectOthers(cx);
+      try {
+        await this.ask(due, cx, automatic, route);
+      } finally {
+        for (const id of due) this.probing.delete(id);
+        cx.notify();
+      }
+      if (route !== this.routeId()) this.poll(cx);
+      else if (!automatic && this.estate) this.collectOthers(cx);
     });
   }
 
@@ -245,25 +303,38 @@ export default class Usage extends View {
    * Asks for each provider on one computer at a time, likeliest first, until one brings a new reading. All
    * the providers still waiting are asked side by side, and each computer's caches are read once a round.
    */
-  async ask(ids, cx, automatic) {
+  async ask(ids, cx, automatic, route) {
     const entries = this.entries();
     // One that has just failed to answer a read would only hold up the ones behind it.
     const silent = (m) => { const st = this.slot(m.name); return st.error !== null && Date.now() - st.tried < FAR_BACKOFF_MS; };
-    const open = new Set(machines().filter((m) => m.name && m.layout !== "unavailable" && !silent(m)).map((m) => m.name));
-    const waiting = ids.map((id) => ({ id, failures: [], order: automatic ? [null] : askOrder(entries, id, Date.now()).filter((m) => m === null || open.has(m)) }));
+    const open = new Set(this.linked().filter((m) => m.layout === "ready" && !silent(m)).map((m) => m.name));
+    const preferred = this.preferred;
+    const orderFor = (id) => {
+      if (preferred) return open.has(preferred) ? [preferred, null] : [null];
+      if (automatic || !this.estate) return [null];
+      return askOrder(entries, id, Date.now()).filter((m) => m === null || open.has(m));
+    };
+    const waiting = ids.map((id) => ({ id, failures: [], order: orderFor(id) }));
     while (waiting.length) {
       if (!onScreen(NAME) || (automatic && !this.automatic)) break;
-      if (!AUTO_REMOTE && !this.estate && waiting.some((w) => w.order[0] !== null)) break;
+      if (route !== this.routeId() || waiting.some((w) => !this.canRead(w.order[0]))) break;
       const round = waiting.map(({ id, order }) => {
         const machine = order.shift();
         return { id, machine, startedAt: Date.now(), readBefore: this.slot(machine).readings?.[id]?.readAtMs ?? null };
       });
       const results = await Promise.allSettled(round.map(({ id, machine }) =>
         exec("sh", ["-c", PROBES[id].script], { on: machine, timeout: PROBES[id].timeout })));
+      if (route !== this.routeId()) break;
       await Promise.all([...new Set(round.map((r) => r.machine))].map((machine) => this.collectFresh(machine)));
+      if (route !== this.routeId()) break;
       round.forEach((asked, i) => {
         const wait = waiting.find((w) => w.id === asked.id);
         const failure = this.probeFailure(asked, results[i]);
+        if (preferred && asked.machine === preferred) {
+          const st = this.slot(preferred);
+          if (failure) st.rejected.set(asked.id, st.readings?.[asked.id]?.readAtMs ?? 0);
+          else st.rejected.delete(asked.id);
+        }
         if (failure) wait.failures.push(failure);
         if (failure && wait.order.length) return;
         if (failure) {
@@ -271,7 +342,7 @@ export default class Usage extends View {
           // figures may appear in another window before anyone can get a fresh reading.
           const at = Math.max(Date.now(), asked.readBefore ?? 0);
           this.notices.set(asked.id, { at, text: askedInVain(asked.id, wait.failures) });
-          try { localStorage.setItem(`${STORE}:failed:${asked.id}`, String(at)); }
+          try { localStorage.setItem(`${this.probeStore}:failed:${asked.id}`, String(at)); }
           catch { console.log(`${NAME}: couldn't save failed refresh time`); }
         }
         this.probing.delete(asked.id);
@@ -286,7 +357,7 @@ export default class Usage extends View {
   /** A read that starts after the probe: one already under way may have read the old cache. */
   async collectFresh(machine) {
     await this.slot(machine).pending;
-    if (!onScreen(NAME) || (machine !== null && !AUTO_REMOTE && !this.estate)) return;
+    if (!onScreen(NAME) || !this.canRead(machine)) return;
     await this.collect(machine);
   }
 
@@ -309,46 +380,42 @@ export default class Usage extends View {
     // Claude's statusline rewrites its cache without figures when its own request fails, and exits 0.
     if (reading?.failed || (reading && !reading.windows.length && reading.reason)) return failed("Asked, but no figures came back");
     const readAt = reading?.readAtMs ?? null;
+    if (this.preferred && machine !== null && reading) {
+      const v = providerView(reading, { nowMs: Date.now(), policy: this.policy, local: this.local });
+      if (isDemo(v) || v.stale || (!v.exhausted && (!Number.isFinite(v.slack) || hasGap([v])))) return failed("No usable current quota");
+    }
     const newer = readAt !== null && (readBefore === null || readAt > readBefore);
     return newer || (readAt !== null && !PROBES[id].afresh && readAt >= startedAt - PROBE_REUSE_MS) ? null : failed(null);
   }
 
-  viewsOf(entries, nowMs) {
-    const merged = mergeSnapshots(entries, nowMs, this.policy);
+  viewsOf(entries, nowMs, merged = selectSource(entries, this.preferred, nowMs, this.policy)) {
     return PROVIDERS.map((id) => {
       const { reading, machine } = merged[id];
       const view = providerView(reading, { nowMs, policy: this.policy, local: this.local, machine });
       return {
-        ...view, otherAccount: otherAccount(entries, merged[id], nowMs, this.policy),
+        ...view, otherAccount: this.estate ? otherAccount(entries, merged[id], nowMs, this.policy) : null,
         sourceFailed: Boolean(this.slot(machine).error || this.vain(view)),
       };
     });
   }
 
-  /** Every machine's readings, this computer first; machines Herdr no longer knows drop out. */
   entries() {
-    const known = new Set(machines().map((m) => m.name).filter(Boolean));
     const out = [];
     const own = this.state.get(LOCAL)?.readings;
     if (own) out.push({ machine: null, readings: own });
-    if (!this.estate && !AUTO_REMOTE) return out;
-    for (const [k, st] of this.state) if (k !== LOCAL && known.has(k) && st.readings) out.push({ machine: k, readings: st.readings });
+    for (const [name, st] of this.state) {
+      if (name === LOCAL || !st.readings || !this.canRead(name)) continue;
+      if (this.preferred && st.error) continue;
+      const failed = [...st.rejected].filter(([id, at]) => !(st.readings[id]?.readAtMs > at)).map(([id]) => id);
+      out.push({ machine: name, readings: st.readings, failed });
+    }
     return out;
   }
 
   head(t) {
     const actions = [button(t, "uv-crew-toggle", this.crew ? "Close plan" : "Plan crew", (cx) => toggleCrew(this, cx),
-      { tip: "Preview a crew using this computer’s models.json and quota files. Starts no agents.", strong: Boolean(this.crew) })];
+      { tip: "Preview local models using the selected quota source. Starts no agents.", strong: Boolean(this.crew) })];
     if (this.probing.size) actions.push(statusDot(t, "working"));
-    if (machines().some((m) => m.name)) actions.push(iconButton(t, "uv-estate", "monitor",
-      !AUTO_REMOTE ? (this.estate ? "Reading all connected machines. Click to read only this computer." : "Reading only this computer. Click to include connected machines in reads and manual refreshes.")
-        : this.estate ? "Reading every machine each time. Click to ask them only when a reading is missing or old here."
-        : "Other machines are asked only when a reading is missing or old here. Click to read them every time.",
-      (cx) => {
-        this.remember({ estateFallback: !this.estate }); cx.notify();
-        if (this.estate) this.collectOthers(cx);
-        else this.publish();
-      }, { on: this.estate }));
     actions.push(iconButton(t, "uv-refresh", `mods/${NAME}/refresh.svg`, REFRESH_TIP,
       (cx, e) => this.probe(Object.keys(PROBES), cx, Boolean(e?.modifiers?.shift))));
     return header(t, { name: NAME, title: this.width < 410 ? "Usage" : "Crewdesk · Usage", note: this.probing.size ? "Refreshing…" : this.said, actions, popOut: { width: 640, height: 580 } });
@@ -467,11 +534,42 @@ export default class Usage extends View {
       v_flex().gap(2).children([0, 1, 2].map(() => div().size(3).rounded_full().bg(t.muted)))));
   }
 
+  sourceControls(t) {
+    const name = this.preferred;
+    const connected = this.linked();
+    const offline = name && (!this.activeSource() || this.slot(name).error);
+    const shorten = (s) => s.length <= 21 ? s : s.slice(0, 18) + "…";
+    const label = name ? shorten(name) : this.estate ? "All connected" : "This computer";
+    const hint = offline ? "Offline · using local" : name ? "Then local" : this.estate ? "Compare readings" : "Local only";
+    return v_flex().mx(PAD).flex_none().gap(6)
+      .child(h_flex().items_center().gap(7).flex_wrap()
+        .child(div().text_size(TEXT.small).text_color(t.muted).child("Check on"))
+        .child(button(t, "uv-source", label + (this.sourceOpen ? " ▴" : " ▾"), (cx) => {
+          this.sourceOpen = !this.sourceOpen;
+          cx.notify();
+        }, { icon: "monitor", strong: this.sourceOpen, tip: name ? "Check " + name + " first, then this computer" : "Choose the quota source" }))
+        .child(div().text_size(TEXT.small).text_color(offline ? t.working : t.muted).child(hint)))
+      .when(this.sourceOpen, (el) => el.child(v_flex().p(10).gap(8).rounded(8).bg(t.surface).border(1).border_color(t.border)
+        .child(div().font_medium().child("Quota source"))
+        .child(div().text_size(TEXT.small).text_color(t.muted).child(connected.length
+          ? "Pick a trusted machine to read quota files and run enabled checks there first. Missing readings fall back here. Agents still launch locally."
+          : "Link a trusted machine in Herdr to check quotas there. Until then, checks run locally."))
+        .child(h_flex().items_center().gap(6).flex_wrap()
+          .child(button(t, "uv-source-local", "This computer", (cx) => this.chooseSource(null, false, cx),
+            { strong: !name && !this.estate, tip: "Only read and refresh quotas here" }))
+          .children(connected.map((m) => button(t, "uv-source-machine-" + m.name,
+            shorten(m.name) + (m.layout === "ready" ? "" : " · offline"), (cx) => this.chooseSource(m.name, false, cx),
+            { strong: name === m.name, tip: m.name + " first, then local for each missing provider" })))
+          .when(connected.length > 0 || this.estate, (row) => row.child(button(t, "uv-source-all", "All connected",
+            (cx) => this.chooseSource(null, true, cx), { strong: this.estate, tip: "Compare linked machines. Automatic probes stay local." }))))));
+  }
+
   /** Keep access to provider commands both visible and reversible. */
   controls(t, wide) {
     const on = this.automatic;
     const label = `Auto refresh ${on ? "on" : "off"}`;
-    const tip = "Check " + BACKGROUND_PROBES.map((id) => HARNESS[id]).join(", ") + " on this computer while visible. At most once every five minutes per harness.";
+    const where = this.preferred ? " on " + this.preferred + " first, then locally" : " locally";
+    const tip = "Check " + BACKGROUND_PROBES.map((id) => HARNESS[id]).join(", ") + where + " while visible. At most once every five minutes per harness.";
     return h_flex().flex_none().px(PAD).gap(8).items_center()
       .child(div().flex_1().min_w(0).font_medium().text_size(TEXT.title).child("Harness limits"))
       .when(wide, (el) => el.child(div().text_size(TEXT.small).text_color(t.muted).child("Every 5 min")))
@@ -521,7 +619,7 @@ export default class Usage extends View {
     if (notice && !(v.readAtMs > notice.at)) return notice.text;
     if (v.readAtMs !== null) {
       try {
-        const at = Number(localStorage.getItem(`${STORE}:failed:${v.provider}`));
+        const at = Number(localStorage.getItem(`${this.probeStore}:failed:${v.provider}`));
         if (v.readAtMs <= at) return "The last refresh failed. Showing the previous reading.";
       } catch { return "Couldn't check the last refresh"; }
     }
@@ -588,7 +686,7 @@ export default class Usage extends View {
     ].filter(Boolean);
     const [label, colour] = this.label(t, v, rank);
     const plan = [id === "google" ? "Gemini" : id === "openai" ? "OpenAI" : null, v.plan === HARNESS[id] ? null : v.plan].filter(Boolean).join(" · ");
-    const source = [v.sourceMachine, age].filter(Boolean).join(" · ");
+    const source = [v.sourceMachine ?? (this.preferred ? "Local" : null), age].filter(Boolean).join(" · ");
     const from = [
       plan, age === null ? "No reading" : `Read ${age} on ${v.sourceMachine ?? "this computer"}, ${formatWhen(v.readAtMs, nowMs)}`,
       this.vain(v), ...more,
@@ -644,7 +742,7 @@ export default class Usage extends View {
     }
     if (own?.error) out.push(notice(t, "uv-own", `Couldn't read this computer's caches: ${own.error}. Trying again shortly.`, t.blocked));
     if (this.local.problem) out.push(notice(t, "uv-local", "The selector's switches can't be read, so none apply. Check local.json in its state folder."));
-    if ((AUTO_REMOTE || this.estate) && silent.length) out.push(notice(t, "uv-far", line(`No answer from ${silent.join(", ")}. Their last readings are kept.`)));
+    if (this.estate && silent.length) out.push(notice(t, "uv-far", line(`No answer from ${silent.join(", ")}. Their last readings are kept.`)));
     return out;
   }
 
@@ -656,8 +754,17 @@ export default class Usage extends View {
     const own = this.state.get(LOCAL);
     // The saved cache can be newer than the local settings we have read. Wait for both before
     // suggesting a harness, including when a window opens while the selector has been turned off.
-    const waiting = !own?.ready && !own?.error;
-    const views = this.viewsOf(this.entries(), nowMs);
+    const remote = this.activeSource();
+    const firstRead = remote && this.slot(remote);
+    const waiting = (!own?.ready && !own?.error) || (firstRead && !firstRead.ready && !firstRead.error);
+    const entries = this.entries();
+    const selected = selectSource(entries, this.preferred, nowMs, this.policy);
+    const views = this.viewsOf(entries, nowMs, selected);
+    // A named source is explicit. Comparison mode can span unrelated accounts,
+    // so only the named mode supplies remote quota to a local crew.
+    const crewReadings = this.preferred
+      ? Object.fromEntries(PROVIDERS.map((id) => [id, selected[id].reading]))
+      : own?.readings;
     const readings = views.filter((v) => v.windows.length);
     const demo = readings.length > 0 && readings.every(isDemo);
     const capacity = rankedCapacity(own?.error ? [] : views, nowMs, { local: this.local, policy: this.policy, demo });
@@ -684,17 +791,18 @@ export default class Usage extends View {
       .when(waiting, (el) => el.child(div().px(PAD).py(8).text_color(t.dim).child("Reading usage caches…")))
       .when(!waiting, (el) => el.child(v_flex().id("uv-cards").flex_1().min_h(0).overflow_y_scrollbar().pt(5).pb(12).gap(9)
         .when(Boolean(this.crew), (el) => el.child(crewPanel(t, this.crew, own?.ready && !own.error ? {
-          readings: own.readings, local: this.local, policy: this.policy,
+          readings: crewReadings, local: this.local, policy: this.policy,
           // A completed refresh with no new figures leaves quota unknown. A refresh
           // still running may return a cap, so wait before offering that provider.
           unavailable: [...this.probing],
-          refreshFailed: PROVIDERS.filter((id) => this.vain(own.readings[id])),
+          refreshFailed: PROVIDERS.filter((id) => this.vain(crewReadings[id])),
         } : null, nowMs, wide)))
         .child(this.answer(t, views, pick, nowMs, wide))
         .when(!["calm", "none"].includes(alert.kind), (e) => e.child(notice(t, "uv-warning",
           [alert.title, alert.detail, alert.more].filter(Boolean).join(" · "), alert.kind === "out" ? t.blocked : t.working)))
         .children(this.problems(t))
         .child(this.controls(t, wide))
+        .child(this.sourceControls(t))
         .child(this.orderControls(t, mode, ids, wide))
         .when(!wide, (e) => e.children(blocks))
         .when(wide, (e) => e

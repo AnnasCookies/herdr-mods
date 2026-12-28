@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { launch, parseArgs } from "../crewdesk.js";
+import { launch, parseArgs, preferredSnapshot } from "../crewdesk.js";
 import { planCrew, parseConfig, harnesses } from "../../usage-view/mods/usage-view/picker.js";
 import { readSources } from "../../usage-view/mods/usage-view/sources.js";
 
@@ -29,6 +29,38 @@ const plan = (data: object, options: object = {}, allowUnknown = false, installe
   planCrew({ models, ...options }, readSources(JSON.stringify(data)), installed, { nowMs, allowUnknown });
 const fresh = { openai: read(12), anthropic: read(26), google: read(40), xai: read(60) };
 const families = (result: any) => result.seats.map((s: any) => s.provider);
+
+test("a named CLI source reads only linked quota files with per-provider local fallback", () => {
+  const args = ["--config", "models.json", "--check-on"];
+  expect(parseArgs([...args, "workstation"])["--check-on"]).toBe("workstation");
+  expect(() => parseArgs([...args, "../project"])).toThrow();
+  expect(() => parseArgs(["--demo", "--check-on", "workstation"])).toThrow();
+  const now = Date.now();
+  const quota = (usedPct: number, age = 0) => ({ at: now - age, windows: [{
+    lengthMinutes: 300, usedPct, resetsAt: new Date(now + 3600000).toISOString(),
+  }] });
+  const own = readSources(JSON.stringify({ openai: quota(17), xai: quota(26), anthropic: quota(99) }));
+  const calls: string[][] = [];
+  const connect = () => (a: string[]) => {
+    calls.push(a);
+    if (a[0] === "machine") return { machines: [{name:"workstation",state:"connected"}] };
+    const data = { openai: quota(31, 90000), xai: quota(4, 3600000), anthropic: quota(17) };
+    return { code: 0, stdout: Buffer.from(JSON.stringify(data)).toString("base64") };
+  };
+  expect(preferredSnapshot(own, null, connect)).toBe(own);
+  expect(calls).toEqual([]);
+  const result = preferredSnapshot(own, "workstation", connect);
+  expect(result.remoteProviders).toEqual(["openai"]);
+  expect(result.readings.openai.windows[0].usedPct).toBe(31);
+  expect(result.readings.xai.windows[0].usedPct).toBe(26);
+  expect(result.readings.anthropic.windows[0].usedPct).toBe(99);
+  expect(calls[1].slice(0, 8)).toEqual(["exec", "--json", "--on", "workstation", "--timeout", "6", "sh", "-c"]);
+  expect(preferredSnapshot(own, "missing", connect).remoteProviders).toEqual([]);
+  expect(calls).toHaveLength(3);
+  const failed = preferredSnapshot(own, "workstation", () => { throw new Error("PRIVATE"); });
+  expect(failed.readings).toBe(own.readings);
+  expect(JSON.stringify(failed)).not.toContain("PRIVATE");
+});
 
 test("ranks fresh quota and reserves the only eligible reviewer before picking the implementer", () => {
   expect(families(plan(fresh, { preset: "panel" }))).toEqual(["openai", "anthropic", "google"]);

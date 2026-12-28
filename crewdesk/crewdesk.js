@@ -1,7 +1,8 @@
-// Run from the shared checkout with Bun. A dry plan never invokes a harness or Herdr core.
+// A local dry plan needs no Herdr core. Only --check-on asks it for linked quota files.
 import { lstatSync, closeSync, constants, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { COLLECT_SCRIPT, readSources } from "../usage-view/mods/usage-view/sources.js";
+import { selectSource } from "../usage-view/mods/usage-view/usage.js";
 import { PickerError, harnesses, modelArgs, planCrew } from "../usage-view/mods/usage-view/picker.js";
 
 const leadPattern = /^t[a-z0-9]{1,19}$/;
@@ -13,6 +14,7 @@ const help = `Crewdesk · local crew planner
   --preset solo|review|panel     One implementer, with zero, one or two reviewers
   --mode strict|fallback|same    Different providers, permit sharing, or require sharing
   --allow-unknown                Also consider stale or missing readings
+  --check-on NAME                Read quota files on this linked computer first, then locally
   --dry-run                      Plan only (the default)
   --json                         Print a structured plan and any launch receipts
   --launch --lead tN --run NAME  Start interactive agents in the current folder
@@ -25,7 +27,7 @@ function requireRule(valid, message) {
 export function parseArgs(args) {
   const out = {};
   const flags = ["--dry-run", "--json", "--demo", "--launch", "--allow-unknown", "--help"];
-  const named = ["--config", "--lead", "--run", "--preset", "--mode"];
+  const named = ["--config", "--lead", "--run", "--preset", "--mode", "--check-on"];
   for (let i = 0; i < args.length; i++) {
     const key = args[i];
     requireRule(!Object.hasOwn(out, key), "Duplicate option. See --help.");
@@ -42,6 +44,10 @@ export function parseArgs(args) {
     Boolean(out["--config"]) !== Boolean(out["--demo"]),
     "Use --config with a model file or try --demo.",
   );
+  if (out["--check-on"]) {
+    requireRule(!out["--demo"] && /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(out["--check-on"]),
+      "Use --check-on with a linked machine name and a real configuration.");
+  }
   if (out["--launch"]) {
     requireRule(!out["--demo"] && !out["--dry-run"], "The demo and --dry-run cannot launch agents.");
     requireRule(leadPattern.test(out["--lead"] ?? ""), "Launch needs --lead tN for an existing local terminal.");
@@ -88,6 +94,35 @@ function collect() {
   });
   requireRule(result.exitCode === 0, "Cannot read quota files. See the Usage recipe.");
   return readSources(result.stdout.toString("utf8"));
+}
+
+// Only the fixed quota reader crosses the existing link. Keep model choices,
+// launch checks and provider logins on the machine that owns them.
+export function preferredSnapshot(local, machine, getCore) {
+  if (!machine) return local;
+  const fallback = { ...local, checkOn: machine, remoteProviders: [] };
+  let remote;
+  try {
+    const hc = getCore();
+    const linked = hc(["machine", "ls", "--json"]).machines;
+    if (!linked.some((m) => m.name === machine && m.state === "connected")) return fallback;
+    const reply = hc(["exec", "--json", "--on", machine, "--timeout", "6", "sh", "-c", COLLECT_SCRIPT]);
+    if (reply.code !== 0 || reply.timed_out || reply.truncated || typeof reply.stdout !== "string" || reply.stdout.length > 360000) {
+      return fallback;
+    }
+    const data = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.from(reply.stdout, "base64"));
+    remote = readSources(data);
+  } catch {
+    // Report the local fallback without echoing any transport or parser output.
+    return fallback;
+  }
+  const selected = selectSource([{ machine: null, readings: local.readings }, { machine, readings: remote.readings }],
+    machine, Date.now(), local.policy);
+  return {
+    ...local, checkOn: machine,
+    remoteProviders: Object.keys(selected).filter((id) => selected[id].machine === machine),
+    readings: Object.fromEntries(Object.entries(selected).map(([id, entry]) => [id, entry.reading])),
+  };
 }
 
 function example(now) {
@@ -242,6 +277,9 @@ function summary(report) {
     (report.demo ? "DEMO · " : report.launch ? "LAUNCH · " : "PLAN · ") +
       [report.preset, report.mode, report.diversity].join(" · "),
   ];
+  if (report.checkOn) lines.push(report.remoteProviders.length
+    ? "  Quota from " + report.checkOn + " for " + report.remoteProviders.join(", ") + ". Other readings are local."
+    : "  No usable readings from " + report.checkOn + ". Using local quota files.");
   lines.push("  " + report.explanation);
   for (const s of report.seats)
     lines.push("  " + s.role + "  " + modelArgs(s).join(" ") + (s.unknown ? "  [quota " + s.reason + "]" : ""));
@@ -268,11 +306,12 @@ export function main(argv) {
   const cwd = realpathSync(process.cwd());
   const programs = demo ? {} : Object.fromEntries(harnesses.map((name) => [name, executable(name, cwd)]));
   const plan = () => {
-    const snapshot = demo ? fixture.snapshot : collect();
+    const snapshot = demo ? fixture.snapshot : preferredSnapshot(collect(), options["--check-on"], () => core(cwd));
     const installed = demo
       ? harnesses
       : harnesses.filter((name) => programs[name] && executable(name, cwd) === programs[name]);
-    return planCrew(config, snapshot, installed, { allowUnknown: Boolean(options["--allow-unknown"]) });
+    const picked = planCrew(config, snapshot, installed, { allowUnknown: Boolean(options["--allow-unknown"]) });
+    return snapshot.checkOn ? { ...picked, checkOn: snapshot.checkOn, remoteProviders: snapshot.remoteProviders } : picked;
   };
   const report = { ...plan(), demo, launch: live };
   if (!report.seats.length)

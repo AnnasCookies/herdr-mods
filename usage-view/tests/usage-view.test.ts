@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ROSTER_MODELS, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, PROBES, readSources } from "../mods/usage-view/sources.js";
+import { DEFAULT_MACHINE, ROSTER_MODELS, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, PROBES, readSources } from "../mods/usage-view/sources.js";
 import { HARNESS, attentionOf, displayOrder, moveCard, keepLast, mergeSnapshots, otherAccount, providerView, rankProviders, recommendation, summary } from "../mods/usage-view/usage.js";
 
 const at = Date.parse("2027-01-01T12:00:00Z");
@@ -14,6 +14,7 @@ const read = (fields: object) => readSources(JSON.stringify(fields)).readings;
 
 test("reading files needs no provider commands, remote machines or invented values", () => {
   expect(AUTO_REMOTE).toBe(false);
+  expect(DEFAULT_MACHINE).toBeNull();
   expect(ROSTER_MODELS).toBeNull();
   expect(BACKGROUND_PROBES).toEqual(["google", "xai"]);
   expect(Object.keys(PROBES).sort()).toEqual(["google", "xai"]);
@@ -36,7 +37,7 @@ test("the public controller needs separate consent for automatic checks and remo
   mock.module("herdr", () => ({
     checking: () => false, window: () => ({ visible: true }), props: () => ({ overlay: "demo" }),
     closeOverlay: noop, openOverlay: noop, focused: noop, layout: noop, panes: noop, settings: noop, theme: noop,
-    shared: noop, setShared: noop, machines: () => [{ name: "other", layout: "ready" }],
+    shared: noop, setShared: noop, machines: () => [{ name: "other", layout: "ready" }, { name: "spare", layout: "unavailable" }],
     async exec(_command: string, [, script]: string[], options: { on: string | null }) {
       const command = script === COLLECT_SCRIPT ? "read" : script === PROBES.google.script ? "Agy" : script === PROBES.xai.script ? "Grok" : "unexpected";
       calls.push(command + (options.on ? " remote" : ""));
@@ -57,7 +58,16 @@ test("the public controller needs separate consent for automatic checks and remo
     panel.remember({ autoRefresh: false, estateFallback: true });
     panel.poll(cx);
     expect(await settle()).toEqual(["read", "read remote"]);
-    panel.remember({ estateFallback: false });
+    panel.remember({ estateFallback: false, checkMachine: "other" });
+    panel.poll(cx);
+    expect(await settle()).toEqual(["read remote", "read"]);
+    expect(panel.preferred).toBe("other");
+    panel.probe(["google"], cx);
+    expect(await settle()).toEqual(["Agy remote", "read remote", "Agy", "read"]);
+    panel.remember({ checkMachine: "spare" });
+    panel.poll(cx);
+    expect(await settle()).toEqual(["read"]);
+    panel.remember({ checkMachine: null });
     panel.probe(["google"], cx);
     expect(await settle()).toEqual(["Agy", "read"]);
   } finally {

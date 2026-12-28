@@ -62,6 +62,14 @@ For Preview, install Bun and a Unix shell, Chromium for HTML or text snapshots a
 
 All mods use `"place": "none"`. Installing one leaves your existing layout in place.
 
+## Check quotas on a machine that stays signed in
+
+Open **Usage → Check on** and choose the trusted computer where you use your agents. For example, choose **workstation** on a laptop. When a provider cannot return a current reading there, Usage tries the laptop for that provider. Each card shows where its figures came from. **This computer** is the default on a new installation.
+
+[![The quota source menu in Usage with local and linked computers](usage-view/source.png)](usage-view/RECIPE.md#choose-a-quota-source)
+
+Choose **Refresh** to test the link. **Auto refresh** is optional. [Set up the linked computer and quota writers](usage-view/RECIPE.md#choose-a-quota-source) for Claude Code, Codex, Agy and Grok. The crew planner uses the selected quota source. Your models and agent terminals stay local.
+
 ## Put panels beside your terminals
 
 - [Sheet tabs and side panel](sheet-tabs-resources/RECIPE.md) adds the five panels beside Files and Changes. Install those panels first, then the tab bar and its example `panels.json`. See the recipe for leaving out a panel.
@@ -80,8 +88,8 @@ Each example has its own layout name. Switch back to your usual layout at any ti
 | Agent tree | Herdr’s agent and terminal lists, including titles, labels and folder names. Uses pane focus, peek and optional clipboard copy | Folds, filters and map view settings |
 | Resources | Runs shell process and system tools locally and on connected machines while shown. Can signal an eligible process after confirmation | Sorting, filters and summary preferences |
 | Preview | Reads files on the selected machine, runs renderers, can send feedback to a selected terminal and can open files externally. HTML runs scripts. Web assets start blocked. The board starts disabled. Pasting uses a local clipboard helper. Only the optional browser editor starts a temporary loopback service. Only a confirmed send shares editor feedback | Preview cache, paths, drafts, comments, review history and explicitly saved annotations |
-| Usage | Reads quota snapshots with a shell. Connected machines are opt-in. Manual refresh and optional automatic checks use signed-in Agy and Grok CLIs, which can contact their providers. Plan crew reads your local model list and checks for installed commands. Copying uses the clipboard | Normalised quota snapshots, local readings, preferences and attention marks. Optional Claude status line saves quota fields only |
-| Crew launcher | Reads a local model list and quota files. Only `--launch` calls Herdr core to open agents in the current folder. Each agent inherits its own permissions and may contact its provider | Herdr terminals, model IDs, crew labels and the usual state of each harness |
+| Usage | Reads quota snapshots with a shell. Choosing a linked computer permits snapshot reads and enabled checks there. Manual refresh and optional automatic checks use signed-in Agy and Grok CLIs, which can contact their providers. Plan crew reads your local model list and checks for installed commands. Copying uses the clipboard | Normalised quota snapshots, local readings, preferences and attention marks. Optional Claude status line saves quota fields only |
+| Crew launcher | Reads a local model list and quota files. `--check-on` uses Herdr core to read snapshots on a named computer. Only `--launch` opens agents in the current folder. Each agent inherits its own permissions and may contact its provider | Herdr terminals, model IDs, crew labels and the usual state of each harness |
 | Session recovery | Reads Herdr terminal metadata. Offers pane focus, peek and copying a fixed picker command. No automatic resume | A confirmed list of addresses, agent kinds and creation times in Herdr shared state |
 | Both tab bars | Use Herdr’s tab, window and layout commands. Opening a panel also gives that panel the access above | Per-space panel choices and, for sheet tabs, sidebar settings |
 

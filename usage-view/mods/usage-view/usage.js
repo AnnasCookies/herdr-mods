@@ -331,6 +331,41 @@ export function mergeSnapshots(entries, nowMs, policy = DEFAULT_POLICY) {
   return merged;
 }
 
+/** A preferred machine is authoritative per provider, even if a local file
+ * has a later timestamp. Never replace a live cap with a more optimistic
+ * answer or treat an untimed allowance as proof of capacity. */
+export function selectSource(entries, preferred, nowMs, policy = DEFAULT_POLICY) {
+  if (!preferred) return mergeSnapshots(entries, nowMs, policy);
+  const own = entries.find((entry) => entry.machine === null);
+  const remote = entries.find((entry) => entry.machine === preferred);
+  const selected = {};
+  for (const id of PROVIDERS) {
+    const here = own?.readings[id] ?? reading(id, "none", { reason: "no-source" });
+    const there = remote?.readings[id];
+    const local = { machine: null, reading: here };
+    if (!there) { selected[id] = local; continue; }
+    const away = { machine: preferred, reading: there };
+    const usable = (r) => !r.failed && !isDemo(r) && worth(r, nowMs, policy) === 3;
+    const capped = (r) => !isDemo(r) && providerSlack(r.windows, { nowMs, exhaustedAt: policy.exhaustedAt }).exhausted;
+    const ready = !remote.failed?.includes(id) && usable(there);
+    // Keep the last useful figures for display when neither side can confirm them.
+    if (capped(there)) selected[id] = away;
+    else if (capped(here)) selected[id] = local;
+    else if (ready) selected[id] = away;
+    else if (usable(here) || remote.failed?.includes(id)) selected[id] = local;
+    else selected[id] = worth(there, nowMs, policy) > worth(here, nowMs, policy) ? away : local;
+
+    // The crew's stricter reserve and model-specific caps must survive a change of source.
+    const other = selected[id] === away ? here : there;
+    if (!isDemo(other) && (other.windows.length || other.otherLimits?.length)) {
+      const current = selected[id].reading;
+      const limits = other.windows.filter((w) => !w.dropped).map(({ usedPct, resetsAtMs, scoped }) => ({ usedPct, resetsAtMs, scoped }));
+      selected[id].reading = { ...current, otherLimits: [...(current.otherLimits ?? []), ...limits, ...(other.otherLimits ?? [])] };
+    }
+  }
+  return selected;
+}
+
 /** How many computers one click asks for one provider. */
 const MAX_ASKED = 3;
 

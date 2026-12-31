@@ -108,12 +108,11 @@ export const feeds = {
   readLinks(cx, machine, force) {
     const feed = this.feed(machine);
     if (feed.busy || (!force && Date.now() - feed.at < (machine ? REMOTE_LINKS_MS : LINKS_MS))) return;
-    if (!machine && window()?.platform === "windows") { feed.read = true; return; }
     feed.busy = true;
     cx.spawn(async (cx) => {
       let changed = false;
       try {
-        const r = await runSh(LINK_RECORDS_SCRIPT, [feed.sig], machine, 15000);
+        const r = await runSh(LINK_RECORDS_SCRIPT, [feed.sig], machine, 15000, "links");
         if (r.code !== 0) throw new Error(r.code === 3 ? "The links folder can't be read" : clean(r.stderr, 160) || `exit ${r.code}`);
         const found = parseRecords(r.stdout, decodeLine, boards());
         if (!found) throw new Error("The links folder gave an unreadable answer");
@@ -174,7 +173,7 @@ export const feeds = {
     check.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await runSh(LINK_CHECK_SCRIPT, [enc(`${wanted}\n`)], machine, 15000);
+        const r = await runSh(LINK_CHECK_SCRIPT, [enc(`${wanted}\n`)], machine, 15000, "check-links");
         if (r.code !== 0) return;
         const seen = parseCheck(r.stdout, paths);
         const changed = JSON.stringify([...seen]) !== JSON.stringify([...check.seen]);
@@ -286,7 +285,7 @@ export const feeds = {
       if (r.code === 22) throw new Error("It isn't on the board any more");
       if (r.code === 63) throw new Error("Too big to preview. Open it in the browser.");
       if (r.code !== 0) throw new Error(`Can't fetch it from the board: ${clean(r.stderr, 160) || `curl exit ${r.code}`}`);
-      const moved = await runSh(PROMOTE_SCRIPT, [enc(part), enc(path)], null, 10000);
+      const moved = await runSh(PROMOTE_SCRIPT, [enc(part), enc(path)], null, 10000, "promote");
       if (moved.code !== 0) throw new Error("Couldn't keep the board's copy");
       this.prune(`${appHome()}/${CACHE}/board`, CACHE_KEEP);
     } finally {

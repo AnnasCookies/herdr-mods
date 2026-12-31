@@ -78,7 +78,7 @@ test("malformed and oversized snapshots fail closed, while extra fields never be
 });
 
 test("the panel has no process, file, network or terminal content API", () => {
-  for (const file of ["main.js", "recovery.js", "kit.js"]) {
+  for (const file of ["main.js", "recovery.js", "snapshot-view.js", "snapshot.js", "kit.js"]) {
     const source = readFileSync(join(import.meta.dir, "..", "mods", "session-recovery", file), "utf8");
     expect(source).not.toMatch(/\b(exec|hc|fetch|readTextFile|writeTextFile|terminalRows|sessionStorage)\b|fs\/promises/);
   }

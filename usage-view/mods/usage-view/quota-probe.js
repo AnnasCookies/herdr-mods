@@ -10,19 +10,25 @@ export const PROBE_TIP = {
   xai: "Check plan usage with Grok 2 or later. No prompt or open conversation needed.",
 };
 
-const PROGRAM = String.raw`
+export const PROGRAM = String.raw`
 import { closeSync, constants, statSync, realpathSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, delimiter } from "node:path";
+import { env } from "node:process";
+import { homedir } from "node:os";
 
-const [, id, dir] = Bun.argv;
+const [, id, supplied] = Bun.argv;
+const windows = process.platform === "win32";
+const state = env.XDG_STATE_HOME || (windows && env.LOCALAPPDATA) || join(homedir(), ".local", "state");
+const dir = supplied || join(state, "herdr-usage");
+const paths = (env.PATH || "").split(delimiter).filter(p => isAbsolute(p) && !/node_modules/i.test(p)).join(delimiter);
 const google = id === "google";
 const cli = google ? "agy" : "grok";
-const bin = Bun.which(cli);
+const bin = Bun.which(windows ? cli + ".exe" : cli, { PATH: paths });
 if (!bin) process.exit(4);
 try {
   for (const path of [bin, realpathSync(bin)]) {
     for (const st of [statSync(path), statSync(dirname(path))]) {
-      if ((st.mode & 0o022) || (st.uid !== 0 && st.uid !== process.getuid())) process.exit(4);
+      if (!windows && ((st.mode & 0o022) || (st.uid !== 0 && st.uid !== process.getuid()))) process.exit(4);
     }
   }
 } catch { process.exit(4); }
@@ -83,6 +89,7 @@ function getQuota() {
 function previous(file) {
   let fd;
   try {
+    if (lstatSync(file).isSymbolicLink()) process.exit(7);
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > 65536) process.exit(7);
@@ -100,7 +107,7 @@ function previous(file) {
 function save(result) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = lstatSync(dir);
-  if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) process.exit(7);
+  if (!st.isDirectory() || (!windows && (st.uid !== process.getuid() || (st.mode & 0o022)))) process.exit(7);
   const file = join(dir, cli + ".json");
   if (previous(file) >= result.at) return;
   const tmp = join(dir, ".quota-" + crypto.randomUUID());

@@ -3,8 +3,15 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_MACHINE, ROSTER_MODELS, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, PROBES, readSources } from "../mods/usage-view/sources.js";
+import { DEFAULT_MACHINE, ROSTER_MODELS, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, WIN_COLLECT, PROBES, readSources } from "../mods/usage-view/sources.js";
 import { HARNESS, attentionOf, displayOrder, moveCard, keepLast, mergeSnapshots, otherAccount, providerView, rankProviders, recommendation, summary } from "../mods/usage-view/usage.js";
+
+import { WIN_MODELS, windowsCall } from "../mods/usage-view/windows.js";
+
+const nativeRead = (home: string, program: string, state = home) => spawnSync(process.execPath, ["--no-env-file", "-e", program], {
+  cwd: home, encoding: "utf8", env: { USERPROFILE: home, HOME: home, LOCALAPPDATA: state, XDG_CONFIG_HOME: home,
+    XDG_STATE_HOME: state, PATH: home, SystemRoot: process.env.SystemRoot },
+});
 
 const at = Date.parse("2027-01-01T12:00:00Z");
 const hour = 3_600_000;
@@ -35,7 +42,7 @@ test("the public controller needs separate consent for automatic checks and remo
   mock.module("gpui-kit", () => ({ View: class {}, div: noop, svg: noop, image: noop }));
   mock.module("gpui-base", () => ({ v_flex: noop, h_flex: noop }));
   mock.module("herdr", () => ({
-    checking: () => false, window: () => ({ visible: true }), props: () => ({ overlay: "demo" }),
+    appHome: () => tmpdir(), checking: () => false, window: () => ({ visible: true }), props: () => ({ overlay: "demo" }),
     closeOverlay: noop, openOverlay: noop, focused: noop, layout: noop, panes: noop, settings: noop, theme: noop,
     shared: noop, setShared: noop, machines: () => [{ name: "other", layout: "ready" }, { name: "spare", layout: "unavailable" }],
     async exec(_command: string, [, script]: string[], options: { on: string | null }) {
@@ -144,7 +151,32 @@ test("example quotas cannot drive real recommendations, cross-machine conflicts 
   expect(otherAccount(entries, selected, at)).toBeNull();
 });
 
-test("the reader uses the machine's state folder, refuses links and caps the snapshot", () => {
+test("Windows reads local quotas and the model list without a shell or a provider process", () => {
+  const home = mkdtempSync(join(tmpdir(), "usage native-"));
+  const dir = join(home, "herdr-usage");
+  mkdirSync(dir);
+  const file = join(dir, "usage.json");
+  writeFileSync(file, "\uFEFF" + JSON.stringify({ openai: sample(16) }));
+  const local = nativeRead(home, WIN_COLLECT);
+  expect(local.status).toBe(0);
+  expect(readSources(local.stdout.replace(/\r?\n/g, "\r\n")).readings.openai.windows[0].usedPct).toBe(16);
+  const [command, args, opts] = windowsCall(WIN_COLLECT, [], null, 6000, home);
+  expect(command).toBe("bun.exe");
+  expect(args).toEqual(["--no-env-file", "-e", WIN_COLLECT]);
+  expect(opts).toMatchObject({ on: null, timeout: 6000, cwd: home });
+  writeFileSync(file, "x".repeat(65537));
+  expect(nativeRead(home, WIN_COLLECT).status).toBe(4);
+  const config = { models: [{ harness: "codex", model: "gpt-test" }] };
+  mkdirSync(join(home, "crewdesk"));
+  writeFileSync(join(home, "crewdesk", "models.json"), JSON.stringify(config));
+  expect(JSON.parse(nativeRead(home, WIN_MODELS).stdout)).toEqual({ config, installed: [] });
+  const linked = join(home, "linked");
+  mkdirSync(linked);
+  symlinkSync(dir, join(linked, "herdr-usage"), process.platform === "win32" ? "junction" : "dir");
+  expect(nativeRead(home, WIN_COLLECT, linked).status).toBe(2);
+});
+
+test.skipIf(process.platform === "win32")("the reader uses the machine's state folder, refuses links and caps the snapshot", () => {
   const home = mkdtempSync(join(tmpdir(), "usage-view-"));
   const state = join(home, "test state");
   const readFile = (xdg = "") => spawnSync("sh", ["-c", COLLECT_SCRIPT], {
@@ -228,7 +260,7 @@ test("the optional Claude command saves only quota fields, keeping the original 
   const input = JSON.stringify({ unrelated: "synthetic", rate_limits: { ...limits, extra: "synthetic" } });
   expect(statusLine(home, input)).toMatchObject({ status: 0, stdout: "5h 27% · 7d 42%\n", stderr: "" });
   const text = readFileSync(file, "utf8");
-  expect(statSync(file).mode & 0o777).toBe(0o600);
+  if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(JSON.parse(text)).toEqual({
     anthropic: { at: expect.any(Number), windows: [
       { lengthMinutes: 300, usedPct: 27.4, resetsAt: new Date(reset * 1000).toISOString() },
@@ -238,14 +270,14 @@ test("the optional Claude command saves only quota fields, keeping the original 
   expect(statusLine(home, input).status).toBe(0);
   expect(readFileSync(file, "utf8")).toBe(text);
   writeFileSync(join(dir, "usage.json"), JSON.stringify({ google: sample(36), anthropic: { ...sample(12), plan: "Demo" } }));
-  const result = spawnSync("sh", ["-c", COLLECT_SCRIPT], { encoding: "utf8", env: { HOME: home, XDG_STATE_HOME: home, PATH: process.env.PATH } });
+  const result = process.platform === "win32" ? nativeRead(home, WIN_COLLECT) : spawnSync("sh", ["-c", COLLECT_SCRIPT], { encoding: "utf8", env: { HOME: home, XDG_STATE_HOME: home, PATH: process.env.PATH } });
   expect(result.status).toBe(0);
   const { readings } = readSources(result.stdout);
   expect(readings.anthropic.windows[0].usedPct).toBe(27.4);
   expect(readings.google.windows[0].usedPct).toBe(36);
 });
 
-test("the Claude command keeps errors generic and refuses an existing link", () => {
+test.skipIf(process.platform === "win32")("the Claude command keeps errors generic and refuses an existing link", () => {
   const home = mkdtempSync(join(tmpdir(), "usage-guard-"));
   const dir = join(home, "herdr-usage");
   mkdirSync(dir);

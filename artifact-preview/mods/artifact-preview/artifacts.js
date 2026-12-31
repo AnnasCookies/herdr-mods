@@ -54,8 +54,16 @@ find . -maxdepth 3 \\( -name node_modules -o -name .git -o -name .svelte-kit -o 
   done | sort -rn | head -60
 `;
 
-/** Joins a relative path onto a folder, POSIX style, without touching an absolute one. */
+const drive = (path) => /^[a-z]:[\\/]/i.test(path);
+const slashes = (path) => path.replaceAll("\\", "/");
+
+/** Leave backslashes in POSIX names intact. Windows drive paths use one spelling in the UI. */
 export function joinPath(dir, path) {
+  if (drive(path)) return slashes(path);
+  if (drive(dir)) {
+    dir = slashes(dir);
+    path = path && slashes(path);
+  }
   if (!path || path.startsWith("/")) return path;
   const clean = path.replace(/^\.\//, "");
   return `${(dir ?? "").replace(/\/+$/, "")}/${clean}`;
@@ -112,7 +120,9 @@ export function stale(entries, keep = CACHE_KEEP) {
 export function linkTarget(link, source) {
   const raw = link?.path ?? String(link?.raw ?? "").replace(/^file:\/\/[^/]*/, "").replace(/(:\d+)+$/, "");
   if (!raw || !LISTED.has(kindOf(raw))) return null; // source files stay with the usual opener
-  let path = raw;
+  let path = drive(raw) || drive(source?.cwd) ? slashes(raw) : raw;
+  if (/^\/[a-z]:\//i.test(path) && link?.raw?.startsWith("file:")) path = path.slice(1);
+  if (drive(path)) return { path, machine: source?.machine ?? null };
   if (path.startsWith("~/")) {
     if (source?.home) path = `${source.home.replace(/\/+$/, "")}/${path.slice(2)}`;
     // Without source.home (LinkClick.source lacks it), keep `~/` so the target machine's shell expands $HOME.

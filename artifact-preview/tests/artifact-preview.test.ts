@@ -136,3 +136,27 @@ test("feedback cannot silently switch to another agent or include unselected tex
     expect(JSON.stringify(batch)).not.toContain("marker");
   }
 });
+
+test("Windows drive links retain their volume and use a local base URL", () => {
+  expect(linkTarget({ path: String.raw`D:\docs\win.html` }, { cwd: "C:/temp" }))
+    .toEqual({ path: "D:/docs/win.html", machine: null });
+  expect(linkTarget({ raw: String.raw`reports\plot.png` }, { cwd: String.raw`D:\work` })?.path).toBe("D:/work/reports/plot.png");
+  expect(stageHtml("<head></head>", String.raw`D:\work\Q&A folder`)).toContain('<base href="file:///D:/work/Q%26A%20folder/">');
+  expect(stageHtml("<head></head>", "/")).toContain('<base href="file:///">');
+});
+
+test.skipIf(process.platform !== "win32")("Windows helpers browse and read a synthetic file without a Unix shell", () => {
+  const dir = mkdtempSync(join(tmpdir(), "preview-win-"));
+  const input = join(dir, "sample & spaces.html");
+  const page = "<h1>Sample</h1>";
+  writeFileSync(input, page);
+  const run = (op: string, path: string, ...args: string[]) => spawnSync(process.execPath, [
+    "--no-env-file", join(mod, "windows.js"), op, Buffer.from(path).toString("base64"), ...args,
+  ], { cwd: dir, encoding: "utf8", timeout: 10000 });
+  expect(run("recent", dir).stdout).toContain("sample & spaces.html");
+  expect(run("dir", dir).stdout).toContain("sample & spaces.html");
+  expect(run("stat", input).status).toBe(0);
+  expect(run("chunk", input, "0", String(page.length)).stdout).toBe(Buffer.from(page).toString("base64"));
+  expect(run("stat", "relative-path.html").status).not.toBe(0);
+  expect(run("stat", input + ":stream").status).not.toBe(0);
+});

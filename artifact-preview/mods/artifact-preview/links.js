@@ -50,6 +50,7 @@ export function clean(value, max = MAX_LABEL) {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+const absolute = (path) => path.startsWith("/") || /^[a-z]:[\\/]/i.test(path);
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /** An absent or invalid board must never produce a curl target. */
@@ -77,7 +78,7 @@ export function isBoardUrl(url, boards = DEFAULT_BOARD) {
 /** The last part of a path or board address, decoded for reading. */
 export function nameOf(target) {
   const tail = String(target ?? "").split(/[?#]/)[0].replace(/\/+$/, "");
-  const name = tail.slice(tail.lastIndexOf("/") + 1);
+  const name = tail.slice(Math.max(tail.lastIndexOf("/"), /^[a-z]:/i.test(tail) ? tail.lastIndexOf("\\") : -1) + 1);
   if (!/^https?:/i.test(tail)) return name;
   try { return clean(decodeURIComponent(name), MAX_PATH); } catch { return name; }
 }
@@ -94,7 +95,7 @@ export function parseRecord(text, board = DEFAULT_BOARD) {
     const hasPath = typeof item.path === "string";
     const hasUrl = typeof item.url === "string";
     if (hasPath === hasUrl) continue;
-    if (hasPath && !(item.path.startsWith("/") && item.path.length <= MAX_PATH && !CONTROL.test(item.path))) continue;
+    if (hasPath && !(absolute(item.path) && item.path.length <= MAX_PATH && !CONTROL.test(item.path))) continue;
     if (hasUrl && !isBoardUrl(item.url, board)) continue;
     const at = Date.parse(item.at);
     const target = hasPath ? item.path : item.url;
@@ -108,7 +109,7 @@ export function parseRecord(text, board = DEFAULT_BOARD) {
     });
   }
   if (!links.length) return null;
-  const cwd = typeof raw.cwd === "string" && raw.cwd.startsWith("/") && !CONTROL.test(raw.cwd) ? raw.cwd.slice(0, MAX_PATH) : null;
+  const cwd = typeof raw.cwd === "string" && absolute(raw.cwd) && !CONTROL.test(raw.cwd) ? raw.cwd.slice(0, MAX_PATH) : null;
   const terminal = typeof raw.terminal === "string" && /^t[0-9a-z]{1,20}$/.test(raw.terminal) ? raw.terminal : null;
   const updated = Date.parse(raw.updatedAt);
   return { harness: raw.harness, terminal, cwd, updatedAt: Number.isFinite(updated) ? updated : 0, links };
@@ -124,7 +125,7 @@ export function parseRecords(stdout, decode, board = DEFAULT_BOARD) {
   if (lines[0] === "none") return { sig: "none", records: [] };
   const head = lines[0]?.match(/^sig (\S+)$/);
   if (!head) return null;
-  const home = lines[1]?.startsWith("home /") ? lines[1].slice(5) : null;
+  const home = lines[1]?.startsWith("home ") && absolute(lines[1].slice(5)) ? lines[1].slice(5) : null;
   const records = [];
   for (const line of lines.slice(home ? 2 : 1)) {
     const record = parseRecord(decode(line), board);

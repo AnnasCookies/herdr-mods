@@ -1,3 +1,4 @@
+import { WIN_FILES } from "./windows.js";
 import { DEFAULT_POLICY, EMPTY_LOCAL, PROVIDERS, clean, isObject, isPct, json, meter, reading, timeOf, withWindows } from "./usage.js";
 
 import { preferQuota, quotaReading } from "./quota-probe.js";
@@ -56,6 +57,7 @@ function parseProvider(provider, data) {
 }
 
 export function readSources(stdout, nowMs = Date.now()) {
+  stdout = stdout.replace(/\r\n/g, "\n");
   const [beforeGrok, grok, ...moreGrok] = stdout.split("\n@grok\n");
   const [beforeAgy, agy, ...moreAgy] = beforeGrok.split("\n@agy\n");
   const [snapshot, statusLine, ...extra] = beforeAgy.split("\n@claude\n");
@@ -79,3 +81,12 @@ export function readSources(stdout, nowMs = Date.now()) {
   readings.xai = preferQuota(readings.xai, quotaReading("xai", grok, readings.xai), nowMs);
   return { readings, policy: DEFAULT_POLICY, local: EMPTY_LOCAL };
 }
+
+export const WIN_ROSTER = null;
+export const WIN_HELPER = null;
+export const WIN_COLLECT = WIN_FILES + String.raw`
+for (const name of ["usage", "claude", "agy", "grok"]) {
+  if (name !== "usage") console.log("@" + name);
+  console.log(bounded(join(quota, name + ".json")) ?? "{}");
+}
+`;

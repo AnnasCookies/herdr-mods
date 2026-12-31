@@ -48,7 +48,7 @@ esac
   return { bin, dir, calls, run, read: () => readSources(run(COLLECT_SCRIPT).stdout).readings };
 }
 
-test("quota reads are passive and only explicit probes call fixed usage commands", () => {
+test.skipIf(process.platform === "win32")("quota reads are passive and only explicit probes call fixed usage commands", () => {
   const { dir, calls, run, read } = fixture();
   expect(BACKGROUND_PROBES).toEqual(["google", "xai"]);
   expect(read().google.reason).toEqual("no-source");
@@ -67,7 +67,7 @@ test("quota reads are passive and only explicit probes call fixed usage commands
   }
 });
 
-test("old Grok, incomplete or malformed data and provider errors cannot refresh a snapshot", () => {
+test.skipIf(process.platform === "win32")("old Grok, incomplete or malformed data and provider errors cannot refresh a snapshot", () => {
   const { dir, calls, run } = fixture();
   expect(run(PROBES.xai.script, grok, "1.0.116")).toMatchObject({ status: 8, stdout: "", stderr: "" });
   expect(readFileSync(calls, "utf8").trim()).toBe("grok --version");
@@ -83,7 +83,7 @@ test("old Grok, incomplete or malformed data and provider errors cannot refresh 
   expect(saved()).toBe(first);
 });
 
-test("Agy requires both Gemini windows and never infers a missing percentage from a reset", () => {
+test.skipIf(process.platform === "win32")("Agy requires both Gemini windows and never infers a missing percentage from a reset", () => {
   const { dir, run, read } = fixture();
   const five = bucket("5h", 0.6);
   const week = bucket("weekly", 1);
@@ -96,7 +96,7 @@ test("Agy requires both Gemini windows and never infers a missing percentage fro
   expect(read().google.windows[1]).toMatchObject({ usedPct: 0, resetsAtMs: null });
 });
 
-test("a writable CLI or a command without a usage verb is never used to check quota", () => {
+test.skipIf(process.platform === "win32")("a writable CLI or a command without a usage verb is never used to check quota", () => {
   const { bin, calls, run } = fixture();
   const path = join(bin, "grok");
   chmodSync(path, 0o777);
@@ -108,7 +108,7 @@ test("a writable CLI or a command without a usage verb is never used to check qu
   expect(readFileSync(calls, "utf8")).toBe("--version\n--help\n");
 });
 
-test("a linked destination is never read or replaced by a probe", () => {
+test.skipIf(process.platform === "win32")("a linked destination is never read or replaced by a probe", () => {
   const { dir, run } = fixture();
   mkdirSync(dir);
   const target = join(dir, "usage.json");

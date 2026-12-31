@@ -1,10 +1,11 @@
 // Local preview only. The separate launcher must re-read the files in the target project.
 import { div } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { exec } from "herdr";
+import { appHome, exec } from "herdr";
+import { windowsCall, WIN_MODELS } from "./windows.js";
 import { button, segments, TEXT, PAD } from "./kit.js";
 import { modelExample, READ_MODELS, parseConfig, PickerError, planCrew } from "./picker.js";
-import { ROSTER_MODELS } from "./sources.js";
+import { ROSTER_MODELS, WIN_ROSTER } from "./sources.js";
 import { HARNESS } from "./usage.js";
 
 const sizes = [["solo", "Solo"], ["review", "Review"], ["panel", "Panel"]];
@@ -27,9 +28,12 @@ export function toggleCrew(view, cx) {
   cx.notify();
   cx.spawn(async (cx) => {
     try {
-      let r = await exec("sh", ["-c", READ_MODELS], { on: null, timeout: 6000 });
+      const read = (script, native) => view.windows
+        ? exec(...windowsCall(native, [], null, 6000, appHome()))
+        : exec("sh", ["-c", script], { on: null, timeout: 6000 });
+      let r = await read(READ_MODELS, WIN_MODELS);
       if (r.code === 3 && ROSTER_MODELS) {
-        r = await exec("sh", ["-c", ROSTER_MODELS], { on: null, timeout: 6000 });
+        r = await read(ROSTER_MODELS, WIN_ROSTER);
         state.roster = true;
       }
       if (r.code === 3) state.setup = true;

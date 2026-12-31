@@ -2,15 +2,17 @@
 // The installed data source supplies the collector and any optional refresh commands.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { checking, exec, machines, setShared, settings, shared, theme } from "herdr";
+import { appHome, checking, exec, machines, setShared, settings, shared, theme, window } from "herdr";
 import { PAD, TEXT, alpha, badge, button, header, iconButton, levelColour, meter, notice, onScreen, panel, segments, statusDot } from "./kit.js";
 import {
   DEFAULT_POLICY, EMPTY_LOCAL, HARNESS, PROVIDERS, askOrder, askedInVain, attentionOf, formatAge, formatDuration, formatWhen, hasGap,
   displayOrder, isDemo, keepLast, selectSource, moveCard, otherAccount, primaryWindow, providerView, rankedCapacity, savedReadings, summary, underPressure,
   whyText, windowName,
 } from "./usage.js";
-import { AUTO_DEFAULT, AUTO_REMOTE, DEFAULT_MACHINE, BACKGROUND_PROBES, COLLECT_SCRIPT, GEMINI_HINT, PROBES, PROBE_TIP, REFRESH_TIP, SETUP_HINT, readSources } from "./sources.js";
+import { WIN_COLLECT, WIN_HELPER, AUTO_DEFAULT, AUTO_REMOTE, DEFAULT_MACHINE, BACKGROUND_PROBES, COLLECT_SCRIPT, GEMINI_HINT, PROBES, PROBE_TIP, REFRESH_TIP, SETUP_HINT, readSources } from "./sources.js";
 
+import { windowsCall, missingShell } from "./windows.js";
+import { PROGRAM as QUOTA_PROGRAM } from "./quota-probe.js";
 import { crewPanel, toggleCrew } from "./crew-panel.js";
 
 const NAME = "usage-view";
@@ -52,6 +54,7 @@ export default class Usage extends View {
   init(_props, cx) {
     /** Per machine: { readings, error, tried, pending }; a slow or dead machine never holds up another. */
     this.state = new Map();
+    this.windows = window()?.platform === "windows";
     this.policy = DEFAULT_POLICY;
     this.local = EMPTY_LOCAL;
     this.polledAt = 0;
@@ -225,13 +228,43 @@ export default class Usage extends View {
     return st.pending;
   }
 
+  /** Pick the runtime of the computer doing the check. The OS of a linked
+   * machine is not in machines(), so remember a missing shell on that link. */
+  async readFiles(machine, st) {
+    const opts = { on: machine, timeout: COLLECT_TIMEOUT_MS };
+    if (machine === null ? !this.windows : !st.windows) {
+      try {
+        const r = await exec("sh", ["-c", COLLECT_SCRIPT], opts);
+        if (machine === null || r.code !== 127) return r;
+      } catch (e) {
+        if (machine === null || !missingShell(e?.message ?? e)) throw e;
+      }
+    }
+    const result = await exec(...windowsCall(WIN_COLLECT, [], machine, opts.timeout, machine ? null : appHome()));
+    if (machine && result.code === 0) st.windows = true;
+    return result;
+  }
+
+  async runProbe(id, machine) {
+    const { script, timeout } = PROBES[id];
+    if (!(machine === null ? this.windows : this.slot(machine).windows)) {
+      return exec("sh", ["-c", script], { on: machine, timeout });
+    }
+    const run = (program) => exec(...windowsCall(program, [id], machine, timeout, machine ? null : appHome()));
+    if (id === "google" || id === "xai") {
+      const result = await run(QUOTA_PROGRAM);
+      if (id !== "xai" || !WIN_HELPER || ![4, 8].includes(result.code)) return result;
+    }
+    return WIN_HELPER ? run(WIN_HELPER) : { code: 4 };
+  }
+
   /** On failure the machine's last readings stay: each carries its own age. */
   async read(machine, st) {
     st.tried = Date.now();
     try {
       // A host exception can contain private paths or command output. Only the fixed reader's
       // own validation messages are suitable for the display.
-      const r = await exec("sh", ["-c", COLLECT_SCRIPT], { on: machine, timeout: COLLECT_TIMEOUT_MS })
+      const r = await this.readFiles(machine, st)
         .catch(() => { throw new Error("the cache read timed out or couldn't start"); });
       if (r.code !== 0) throw new Error(`the cache read exited ${r.code}`);
       const { readings, policy, local } = readSources(r.stdout);
@@ -323,7 +356,7 @@ export default class Usage extends View {
         return { id, machine, startedAt: Date.now(), readBefore: this.slot(machine).readings?.[id]?.readAtMs ?? null };
       });
       const results = await Promise.allSettled(round.map(({ id, machine }) =>
-        exec("sh", ["-c", PROBES[id].script], { on: machine, timeout: PROBES[id].timeout })));
+        this.runProbe(id, machine)));
       if (route !== this.routeId()) break;
       await Promise.all([...new Set(round.map((r) => r.machine))].map((machine) => this.collectFresh(machine)));
       if (route !== this.routeId()) break;

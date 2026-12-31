@@ -110,6 +110,7 @@ async function textSheet(descriptor, base, created) {
     [enc(fileUrl(src)), enc(output), "900", String(MAX_SHOT_HEIGHT), "off"],
     null,
     50000,
+    "html",
   );
   if (result.code !== 0)
     throw new Error(
@@ -152,6 +153,7 @@ export async function annotationTask(view, native, recipient = null) {
       [directory],
       null,
       5000,
+      "prepare",
     );
     if (prepare.code === 7) throw new Error("Install Bun on this computer to open annotations.");
     if (prepare.code !== 0) throw new Error("Could not prepare a private folder for annotations.");

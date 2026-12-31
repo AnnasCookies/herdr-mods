@@ -43,7 +43,16 @@ Use the same provider accounts on both computers. If a card stays on **Local**, 
 
 Copy `mods/usage-view/` into your Herdr home’s `mods/` folder. Choose **Provider usage & quota** in the palette or add `"content": {"mod":"usage-view"}` to a layout. The window opens at 640 × 580. The panel uses Herdr’s theme, provider icons, overlays, machine list and visibility state. It saves preferences and last local readings in mod storage and publishes an attention mark to the tab bar.
 
-`main.js` uses Herdr’s `exec` to run a fixed Unix shell reader every 45 seconds while visible. `sources.js` reads from `$XDG_STATE_HOME/herdr-usage/` (normally `~/.local/state/herdr-usage/`). No account or writer is required to open the panel. Each computer resolves its own state folder. The panel saves the chosen machine name and preferences locally.
+`main.js` uses Herdr’s `exec` to run a fixed reader every 45 seconds while visible. A Windows desktop runs Bun locally. A linked Unix machine uses its own shell. `sources.js` reads from `$XDG_STATE_HOME/herdr-usage/` (normally `~/.local/state/herdr-usage/`). No account or writer is required to open the panel. Each computer resolves its own state folder. The panel saves the chosen machine name and preferences locally.
+
+### Windows
+
+Make sure `bun.exe` and the provider CLIs you use are on the Windows PATH seen by Herdr. You can check with `hc exec bun.exe --version`. Native Windows checks need no WSL or Git shell.
+
+- Quota files live in `%LOCALAPPDATA%\herdr-usage` unless you set `XDG_STATE_HOME`. Use `usage.json` for a custom writer. The other files are `claude.json`, `agy.json` and `grok.json`.
+- For **Plan crew**, put `models.json` in `%USERPROFILE%\.config\crewdesk` unless you set `XDG_CONFIG_HOME`. Use a private directory and regular files.
+- Select **Check on** and a linked computer if it holds your signed-in sessions. Missing results can fall back to native Windows providers. Choose **This computer** for local checks only.
+- If a CLI reports that you need to sign in, complete its usual sign-in from a terminal on that computer. **Refresh** cannot sign in for you.
 
 ### Get real readings
 
@@ -112,7 +121,7 @@ Have your quota tool replace the file atomically when it obtains new figures. Ke
 
 ## Watch out
 
-- The panel needs a Unix shell and readable, regular files of at most 64 KiB each. Use an absolute state folder. The collector refuses links at the file and its immediate parent. Exit 2 means a link, 3 an invalid path, unreadable file or wrong file type, and 4 an oversized file.
+- The panel needs Bun on Windows or a Unix shell elsewhere and readable, regular files of at most 64 KiB each. Use an absolute state folder. The collector refuses links at the file and its immediate parent. Exit 2 means a link, 3 an invalid path, unreadable file or wrong file type, and 4 an oversized file.
 - Without a writer the example stays a snapshot. A successful CLI check can supply a real reading. Readings older than 10 minutes (15 for Grok), or dated more than five minutes ahead, cannot earn a recommendation. A malformed replacement can leave the last good reading visible with a warning.
 - A reset more than 35 days from the reading is invalid. A forecast uses average consumption so far and requires at least 10% of both time and quota gone with consumption at least ten percentage points ahead of the clock.
 - One card represents one subscription per provider. Select **This computer** when machines use different accounts.

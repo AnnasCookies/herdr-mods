@@ -22,7 +22,7 @@
 | [Resources](resource-tree/RECIPE.md) | [Session recovery](session-recovery/RECIPE.md) |
 | --- | --- |
 | ![CPU and memory by machine, process and terminal](resource-tree/preview.png) | ![Comparing agent terminals after a restart](session-recovery/preview.png) |
-| Track a busy process back to a terminal. Requires Linux or macOS process tools. | Save terminal identities before a restart. See which returned and which to check manually. |
+| Track a busy process back to a terminal. Supports Windows, Linux and macOS. | Save terminal identities before a restart. See which returned and which to check manually. |
 
 All screenshots show synthetic projects, figures and model names.
 
@@ -58,6 +58,26 @@ mkdir -p "$home/mods" &&
   herdr-app do mod.open --name usage-view
 ```
 
+### Windows
+
+Install Bun for **Usage** and **Preview**. Run the following in PowerShell from the extracted release to install a single panel. Change `$name` to `'resource-tree'` for Resources. The example stops if the target already exists.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$name = 'usage-view'
+$root = if ($env:HERDR_APP_HOME) { $env:HERDR_APP_HOME } else { Join-Path $HOME '.config/herdr-app' }
+$target = Join-Path $root "mods/$name"
+if (Test-Path -LiteralPath $target) { throw 'This mod is already installed.' }
+Copy-Item -LiteralPath (Join-Path $PWD "$name/mods/$name") -Destination $target -Recurse
+herdr-app check $target | Out-Host
+if ($LASTEXITCODE -ne 0) { throw 'Check failed. See the report above.' }
+herdr-app do mod.open --name $name
+```
+
+**Resources** uses built-in Windows PowerShell and CIM for CPU, memory, disk and process readings. Wait for two samples for CPU. Use Task Manager to end Windows processes. **Preview** uses Windows PDF support and a Chromium-based browser for local HTML. **Usage** can read Windows snapshots and check a linked Unix host from the same panel. [Set up Windows quota sources](usage-view/RECIPE.md#windows).
+
+### Linux and macOS
+
 For Preview, install Bun and a Unix shell, Chromium for HTML or text snapshots and Poppler or Ghostscript for PDFs. [See renderer and clipboard requirements](artifact-preview/RECIPE.md). For quota checks, start with [Usage setup](usage-view/RECIPE.md).
 
 All mods use `"place": "none"`. Installing one leaves your existing layout in place.
@@ -86,9 +106,9 @@ Each example has its own layout name. Switch back to your usual layout at any ti
 | Mod | Programs, files and connections | What persists |
 | --- | --- | --- |
 | Agent tree | Herdr’s agent and terminal lists, including titles, labels and folder names. Uses pane focus, peek and optional clipboard copy | Folds, filters and map view settings |
-| Resources | Runs shell process and system tools locally and on connected machines while shown. Can signal an eligible process after confirmation | Sorting, filters and summary preferences |
+| Resources | Runs shell process and system tools locally and on connected machines while shown. Windows readings are read-only. On Linux and macOS it can signal an eligible process after confirmation | Sorting, filters and summary preferences |
 | Preview | Reads files on the selected machine, runs renderers, can send feedback to a selected terminal and can open files externally. HTML runs scripts. Web assets start blocked. The board starts disabled. Pasting uses a local clipboard helper. Only the optional browser editor starts a temporary loopback service. Only a confirmed send shares editor feedback | Preview cache, paths, drafts, comments, review history and explicitly saved annotations |
-| Usage | Reads quota snapshots with a shell. Choosing a linked computer permits snapshot reads and enabled checks there. Manual refresh and optional automatic checks use signed-in Agy and Grok CLIs, which can contact their providers. Plan crew reads your local model list and checks for installed commands. Copying uses the clipboard | Normalised quota snapshots, local readings, preferences and attention marks. Optional Claude status line saves quota fields only |
+| Usage | Reads quota snapshots with Bun on Windows or a shell on Unix. Choosing a linked computer permits snapshot reads and enabled checks there. Manual refresh and optional automatic checks use signed-in Agy and Grok CLIs, which can contact their providers. Plan crew reads your local model list and checks for installed commands. Copying uses the clipboard | Normalised quota snapshots, local readings, preferences and attention marks. Optional Claude status line saves quota fields only |
 | Crew launcher | Reads a local model list and quota files. `--check-on` uses Herdr core to read snapshots on a named computer. Only `--launch` opens agents in the current folder. Each agent inherits its own permissions and may contact its provider | Herdr terminals, model IDs, crew labels and the usual state of each harness |
 | Session recovery | Reads Herdr terminal metadata. Offers pane focus, peek and copying a fixed picker command. No automatic resume | A confirmed list of addresses, agent kinds and creation times in Herdr shared state |
 | Both tab bars | Use Herdr’s tab, window and layout commands. Opening a panel also gives that panel the access above | Per-space panel choices and, for sheet tabs, sidebar settings |
@@ -99,6 +119,6 @@ For a bug report, share the panel name, app version and a minimal example with i
 
 ## Checks and licences
 
-Run `bun test` with [Bun](https://bun.sh) at the repository root or inside one mod’s folder. Resources tests start short-lived processes to verify stop requests. Tested on Linux with Herdr app 0.1.21 and herdr-core 0.1.23. macOS and Windows have not been tested.
+Run `bun test` with [Bun](https://bun.sh) at the repository root or inside one mod’s folder. Resources tests start short-lived processes to verify stop requests. Tested on Linux and Windows with Herdr app 0.1.21 and herdr-core 0.1.23. Platform-specific tests run where the required tools are available. macOS remains untested.
 
 Original code is [MIT licensed](LICENSE). See [third-party credits](THIRD_PARTY.md) for Herdr and icon licensing. Each installable folder carries the licence texts.

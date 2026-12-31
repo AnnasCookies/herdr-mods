@@ -316,13 +316,13 @@ test("offline demo and real planner cannot accidentally start the core or any pr
   mkdirSync(state, { recursive: true });
   mkdirSync(bin);
   for (const name of ["hc", ...harnesses])
-    writeFileSync(join(bin, name), '#!/bin/sh\necho invoked > "$HOME/unexpected"\n', { mode: 0o700 });
+    writeFileSync(join(bin, process.platform === "win32" ? name + ".exe" : name), '#!/bin/sh\necho invoked > "$HOME/unexpected"\n', { mode: 0o700 });
   writeFileSync(config, JSON.stringify({ models }));
   const run = (args: string[]) =>
     spawnSync(process.execPath, ["--no-env-file", join(import.meta.dir, "..", "crewdesk.js"), ...args], {
       cwd: project,
       encoding: "utf8",
-      env: { HOME: home, PATH: bin },
+      env: { HOME: home, USERPROFILE: home, LOCALAPPDATA: join(home, ".local", "state"), SystemRoot: process.env.SystemRoot, PATH: bin },
     });
   const sample = run(["--demo", "--json"]);
   expect(sample.status).toBe(0);

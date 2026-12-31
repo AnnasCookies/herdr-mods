@@ -1,6 +1,7 @@
 // One short-lived, loopback-only editor per opening. Only the launcher reads paths.
 // The browser can request a page number, a save, or delivery to a listed agent.
-import { pathToFileURL } from "node:url";
+import { openWindowsFile, requirePrivate, snapshotPage } from "./windows.js";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   closeSync,
@@ -55,6 +56,7 @@ const bytes = (body, type) => new Response(body, { headers: { ...HEADERS, "Conte
 
 export function limitedRead(path, max) {
   if (!isAbsolute(path)) throw new Error("Expected an absolute path");
+  if (process.platform === "win32" && !lstatSync(path).isFile()) throw new Error("Not a regular file");
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = fstatSync(fd);
@@ -69,8 +71,9 @@ export function limitedRead(path, max) {
 
 export function privateDirectory(dir) {
   if (!isAbsolute(dir)) throw new Error("Expected a private directory");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const created = mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stat = lstatSync(dir);
+  if (process.platform === "win32") return requirePrivate(dir, created !== undefined);
   if (!stat.isDirectory() || stat.mode & 0o077 || stat.uid !== process.getuid()) {
     throw new Error("Annotations require an owner-only folder");
   }
@@ -122,6 +125,7 @@ export function saveReview(file, previous, data) {
 }
 
 export async function pdfPage(pdf, page) {
+  if (process.platform === "win32") return snapshotPage(pdf, page);
   const cmd = Bun.which("pdftoppm")
     ? ["pdftoppm", "-singlefile", "-f", String(page), "-l", String(page), "-scale-to", "2000", "-png", "-"]
     : [
@@ -345,7 +349,7 @@ async function launch(path) {
 export function readLaunch(path) {
   if (!isAbsolute(path) || !/^launch-[0-9a-f]{24}\.json$/.test(basename(path))) throw new Error("Invalid request");
   const d = JSON.parse(limitedRead(path, MAX_STATE + MiB).toString("utf8"));
-  if (dirname(path) !== resolve(d.directory)) throw new Error("Unexpected folder");
+  if (dirname(resolve(path)) !== resolve(d.directory)) throw new Error("Unexpected folder");
   if (
     d.temporaryAsset &&
     (!["text", "markdown", "html"].includes(d.kind) || d.asset !== path.replace(/\.json$/, ".txt"))
@@ -382,10 +386,15 @@ async function serve(path) {
     unlinkSync(path);
     if (d.temporaryAsset) unlinkSync(d.asset);
   }
-  const opener = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer" : "xdg-open";
+  const opener = process.platform === "darwin" ? "open" : "xdg-open";
   const entry = browserEntry(d.directory, editor.url);
   process.once("exit", entry.remove);
   setTimeout(entry.remove, 60_000).unref();
+  if (process.platform === "win32") {
+    openWindowsFile(fileURLToPath(entry.target));
+    process.send("ready");
+    return;
+  }
   const browser = Bun.spawn([opener, entry.target], { stdio: ["ignore", "ignore", "ignore"] });
   // Some desktop openers remain attached to the window for its whole lifetime.
   const code = await Promise.race([browser.exited, Bun.sleep(700).then(() => 0)]);

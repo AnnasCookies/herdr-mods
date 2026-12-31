@@ -100,7 +100,6 @@ export const frame = {
   },
 
   renderList(t) {
-    const windows = window()?.platform === "windows";
     const front = this.front ?? { machine: null };
     const feed = this.feed(front.machine);
     const now = Date.now();
@@ -132,7 +131,6 @@ export const frame = {
         home: feed.home,
         error: feed.error,
         reading: !feed.read,
-        windows,
         now,
         cursor: this.cursor,
         scroll: this.scroll,
@@ -189,7 +187,6 @@ export const frame = {
         filter: this.browseFilter,
         dots: this.browseDots,
         pending: Boolean(this.browseListing),
-        windows,
         onMachine: (name, machineCx) => {
           this.browseMachine = name ?? null;
           const remembered = this.browseRemember.get(this.browseMachine ?? "");

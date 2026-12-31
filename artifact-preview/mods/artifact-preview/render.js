@@ -149,16 +149,17 @@ function insertAt(src, at, chunk) {
 
 /** `file:///` URL whose path segments are encoded, with a trailing slash for `<base>`. */
 export function fileBaseHref(dir) {
-  const parts = String(dir ?? "").replace(/\/+$/, "").split("/");
-  const encoded = parts.map((seg, i) => (i === 0 ? seg : encodeURIComponent(seg))).join("/");
-  return `file://${encoded}/`;
+  const url = fileUrl(dir);
+  return url === "file:///" ? url : url.replace(/\/+$/, "") + "/";
 }
 
 /** Same encoding, without the trailing slash, for a file Chromium should open. */
 export function fileUrl(absPath) {
-  const parts = String(absPath ?? "").split("/");
+  const path = String(absPath ?? "");
+  const drive = /^[a-z]:[\\/]/i.test(path);
+  const parts = (drive ? path.replaceAll("\\", "/") : path).split("/");
   const encoded = parts.map((seg, i) => (i === 0 ? seg : encodeURIComponent(seg))).join("/");
-  return `file://${encoded}`;
+  return (drive ? "file:///" : "file://") + encoded;
 }
 
 /**

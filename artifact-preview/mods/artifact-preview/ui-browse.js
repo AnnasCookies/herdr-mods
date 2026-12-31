@@ -21,7 +21,6 @@ function canOpen(entry) {
 
 /**
  * The Browse tab. The parent gives it the body's space when no file is open.
- * Windows has no `sh` on this computer, so the tab says so instead of listing.
  */
 export function renderBrowse(t, {
   machines,
@@ -34,7 +33,6 @@ export function renderBrowse(t, {
   filter,
   dots,
   pending,
-  windows,
   onMachine,
   onCrumb,
   onHome,
@@ -77,13 +75,12 @@ export function renderBrowse(t, {
     .child(h_flex().gap(2).items_center().overflow_x_scrollbar().children(crumbBits));
 
   const list = v_flex().flex_1().min_h(0).overflow_y_scrollbar().p(4).gap(1)
-    .when(Boolean(windows), (el) => el.child(div().p(8).text_size(12).text_color(t.dim).child("Not available on Windows yet")))
-    .when(!windows && Boolean(pending), (el) => el.child(div().p(8).text_size(11.5).text_color(t.dim).child("Reading…")))
-    .when(!windows && !pending && Boolean(error), (el) => el.child(div().p(8).text_size(11.5).text_color(t.blocked).child(error)))
-    .when(!windows && !pending && !error && (rows ?? []).length === 0, (el) => el.child(
+    .when(Boolean(pending), (el) => el.child(div().p(8).text_size(11.5).text_color(t.dim).child("Reading…")))
+    .when(!pending && Boolean(error), (el) => el.child(div().p(8).text_size(11.5).text_color(t.blocked).child(error)))
+    .when(!pending && !error && (rows ?? []).length === 0, (el) => el.child(
       div().p(8).text_size(11.5).text_color(t.dim).child(path ? "This folder is empty." : "Reading…")
     ))
-    .when(!windows && !pending, (el) => el.children((rows ?? []).map((entry, index) => {
+    .when(!pending, (el) => el.children((rows ?? []).map((entry, index) => {
       const open = canOpen(entry);
       const icon = entry.dir ? "mods/files/folder.svg" : "mods/files/file.svg";
       const tip = open ? entry.name : entry.broken ? "Broken link" : "No preview for this kind of file";
@@ -99,7 +96,7 @@ export function renderBrowse(t, {
         .child(div().w(64).flex_none().truncate().text_size(10.5).text_color(t.dim).child(rowKind(entry)))
         .child(div().w(28).flex_none().text_size(10.5).text_color(t.dim).child(ago(entry.mtime)));
     })))
-    .when(!windows && Boolean(extra), (el) => el.child(div().px(8).py(4).text_size(11).text_color(t.dim).child(extra)));
+    .when(Boolean(extra), (el) => el.child(div().px(8).py(4).text_size(11).text_color(t.dim).child(extra)));
 
   return v_flex().id("pv-browse").flex_1().min_h(0)
     .child(pathBar)

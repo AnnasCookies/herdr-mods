@@ -33,7 +33,7 @@ Omitting the preset selects **review**, which starts two terminals on launch. Ch
 
 ## Set up your models
 
-Keep `crewdesk/` and `usage-view/` beside each other. The picker imports modules from Usage. You can use it without installing the GUI panel. Real plans need a Unix shell and the relevant harnesses on an absolute PATH outside the project. For launches, open Herdr on this computer first.
+Keep `crewdesk/` and `usage-view/` beside each other. The picker imports modules from Usage. You can use it without installing the GUI panel. Real plans need Bun and installed harnesses on an absolute PATH outside the project. Windows uses native executables and the Windows quota reader. Other hosts need a Unix shell. For launches, open Herdr on this computer first.
 
 1. Copy [models.example.json](models.example.json) to `$XDG_CONFIG_HOME/crewdesk/models.json` (normally `~/.config/crewdesk/models.json`). Create the directory first. Only you should have write access to the folder and file. Remove harnesses you do not use. Replace each placeholder with a model ID accepted by the installed CLI. Use the full Agy model identifier, including its effort suffix when required.
 2. Use only `claude`, `codex`, `agy` and `grok`. The picker fixes the command and provider family for each. Configure `model` by ID only, without flags, prompt text or credentials. Model availability and sign-in are checked by your harness at startup.
@@ -50,6 +50,18 @@ bun --no-env-file "$picker" --config "$models" --dry-run
 bun --no-env-file "$picker" --config "$models" --mode fallback --json
 bun --no-env-file "$picker" --config "$models" --mode same --allow-unknown
 ```
+
+### Windows PowerShell
+
+Keep the same config file as the panel. From your project folder, use the full path to the downloaded picker. For example, if you extracted the collection to `Tools` in your profile, use the following dry run.
+
+```powershell
+$picker = Join-Path $HOME 'Tools/herdr-mods/crewdesk/crewdesk.js'
+$models = Join-Path $HOME '.config/crewdesk/models.json'
+bun.exe --no-env-file $picker --config $models --dry-run
+```
+
+For an intentional launch use `--launch --lead $env:HC_TERMINAL_ID --run site-review` in a running Herdr terminal. Windows checks for a running core first.
 
 ### Use a linked quota source
 

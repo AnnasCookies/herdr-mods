@@ -203,7 +203,9 @@ export function step(tree, expanded, selected, key) {
  * again) or anything the person started outside Herdr.
  */
 export function endable(n, snap) {
-  if (n?.kind !== "proc" || !(n.pid > 1) || n.uid !== snap?.uid) return null;
+  // The Windows reader deliberately collects no user identity. A pair
+  // of unknown UIDs cannot establish ownership for a stop request.
+  if (snap?.os === "windows" || !(snap?.uid >= 0) || n?.kind !== "proc" || !(n.pid > 1) || n.uid !== snap.uid) return null;
   if (/^(herdr|hc$)/.test(n.key)) return null;
   const left = !n.owner && /^hc-hold-.*\.service$/.test(n.unit ?? "");
   if (!n.owner && !left) return null;

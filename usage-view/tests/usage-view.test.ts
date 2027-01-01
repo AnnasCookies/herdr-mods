@@ -3,8 +3,15 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ROSTER_MODELS, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, PROBES, readSources } from "../mods/usage-view/sources.js";
-import { HARNESS, attentionOf, keepLast, mergeSnapshots, otherAccount, providerView, rankProviders, recommendation, summary } from "../mods/usage-view/usage.js";
+import { DEFAULT_MACHINE, ROSTER_MODELS, AUTO_REMOTE, BACKGROUND_PROBES, COLLECT_SCRIPT, WIN_COLLECT, PROBES, readSources } from "../mods/usage-view/sources.js";
+import { HARNESS, attentionOf, displayOrder, moveCard, keepLast, mergeSnapshots, otherAccount, providerView, rankProviders, recommendation, summary } from "../mods/usage-view/usage.js";
+
+import { WIN_MODELS, windowsCall } from "../mods/usage-view/windows.js";
+
+const nativeRead = (home: string, program: string, state = home) => spawnSync(process.execPath, ["--no-env-file", "-e", program], {
+  cwd: home, encoding: "utf8", env: { USERPROFILE: home, HOME: home, LOCALAPPDATA: state, XDG_CONFIG_HOME: home,
+    XDG_STATE_HOME: state, PATH: home, SystemRoot: process.env.SystemRoot },
+});
 
 const at = Date.parse("2027-01-01T12:00:00Z");
 const hour = 3_600_000;
@@ -14,6 +21,7 @@ const read = (fields: object) => readSources(JSON.stringify(fields)).readings;
 
 test("reading files needs no provider commands, remote machines or invented values", () => {
   expect(AUTO_REMOTE).toBe(false);
+  expect(DEFAULT_MACHINE).toBeNull();
   expect(ROSTER_MODELS).toBeNull();
   expect(BACKGROUND_PROBES).toEqual(["google", "xai"]);
   expect(Object.keys(PROBES).sort()).toEqual(["google", "xai"]);
@@ -31,12 +39,13 @@ test("the public controller needs separate consent for automatic checks and remo
   const cx = { notify() {}, spawn(fn: Function) { tasks.push(fn(cx)); }, timer: { every() {} } };
   const settle = async () => { while (tasks.length) await tasks.shift(); return calls.splice(0); };
   const noop = () => null;
+  let visible = true;
   mock.module("gpui-kit", () => ({ View: class {}, div: noop, svg: noop, image: noop }));
   mock.module("gpui-base", () => ({ v_flex: noop, h_flex: noop }));
   mock.module("herdr", () => ({
-    checking: () => false, window: () => ({ visible: true }), props: () => ({ overlay: "demo" }),
+    appHome: () => tmpdir(), checking: () => false, hc: () => ({ code: 0, stdout: '{"machines":[]}' }), window: () => ({ visible }), props: () => ({ overlay: "demo" }),
     closeOverlay: noop, openOverlay: noop, focused: noop, layout: noop, panes: noop, settings: noop, theme: noop,
-    shared: noop, setShared: noop, machines: () => [{ name: "other", layout: "ready" }],
+    shared: noop, setShared: noop, machines: () => [{ name: "other", layout: "ready" }, { name: "spare", layout: "unavailable" }],
     async exec(_command: string, [, script]: string[], options: { on: string | null }) {
       const command = script === COLLECT_SCRIPT ? "read" : script === PROBES.google.script ? "Agy" : script === PROBES.xai.script ? "Grok" : "unexpected";
       calls.push(command + (options.on ? " remote" : ""));
@@ -51,13 +60,26 @@ test("the public controller needs separate consent for automatic checks and remo
     const panel = new Usage();
     panel.init({}, cx);
     expect(await settle()).toEqual(["read"]);
+    visible = false;
+    panel.poll(cx);
+    expect(await settle()).toEqual([]);
     panel.remember({ autoRefresh: true });
     panel.poll(cx);
     expect(await settle()).toEqual(["read", "Agy", "Grok", "read"]);
+    visible = true;
     panel.remember({ autoRefresh: false, estateFallback: true });
     panel.poll(cx);
     expect(await settle()).toEqual(["read", "read remote"]);
-    panel.remember({ estateFallback: false });
+    panel.remember({ estateFallback: false, checkMachine: "other" });
+    panel.poll(cx);
+    expect(await settle()).toEqual(["read remote", "read"]);
+    expect(panel.preferred).toBe("other");
+    panel.probe(["google"], cx);
+    expect(await settle()).toEqual(["Agy remote", "read remote", "Agy", "read"]);
+    panel.remember({ checkMachine: "spare" });
+    panel.poll(cx);
+    expect(await settle()).toEqual(["read"]);
+    panel.remember({ checkMachine: null });
     panel.probe(["google"], cx);
     expect(await settle()).toEqual(["Agy", "read"]);
   } finally {
@@ -81,6 +103,45 @@ test("recommend the harness with headroom, keeping failed, stale and incomplete 
   expect(recommendation([providerView(missingReset, { nowMs: at })], at).first).toBeNull();
 });
 
+test("a 90% weekly allowance cannot win by being fresher than three stale alternatives", () => {
+  const weekly = (usedPct: number, ageHours: number, resetHours: number) => ({
+    at: at - ageHours * hour,
+    windows: [{ ...window(usedPct, resetHours), lengthMinutes: 10080 }],
+  });
+  const readings = read({
+    anthropic: weekly(90, 2 / 60, 151), google: weekly(79, 1, 14),
+    openai: weekly(1, 1, 151), xai: weekly(3, 23, 104),
+  });
+  const cards = () => Object.values(readings).map((r) => providerView(r, { nowMs: at }));
+  expect(recommendation(cards(), at)).toEqual({ first: null, ranked: [] });
+  readings.openai.readAtMs = at;
+  expect(recommendation(cards(), at).first.provider).toBe("openai");
+  readings.google.readAtMs = at;
+  expect(recommendation(cards(), at).ranked.map((v) => v.provider)).toEqual(["google", "openai"]);
+});
+
+test("fast spending in a short window overrides a comfortable week, scoped limits do not", () => {
+  const fast = window(73, 4);
+  const week = { ...window(10, 60), lengthMinutes: 10080 };
+  const choose = (w: object) => {
+    const { google } = read({ google: { at, windows: [week, w] } });
+    return recommendation([providerView(google, { nowMs: at })], at).first;
+  };
+  expect(choose(fast)).toBeNull();
+  expect(choose({ ...fast, model: "extra" }).provider).toBe("google");
+});
+
+test("automatic order follows a new winner in both directions, custom order stays put", () => {
+  const views = Object.values(read({})).map((r) => providerView(r, { nowMs: at }));
+  const [a, b, c, d] = views;
+  const manual = moveCard(views.map((v) => v.provider), a.provider, c.provider);
+  expect(displayOrder(views, [c, a], "first")).toEqual([c, a, b, d]);
+  expect(displayOrder(views, [c, a], "last")).toEqual([d, b, a, c]);
+  expect(displayOrder(views, [b, c], "last")).toEqual([d, a, c, b]);
+  expect(displayOrder(views, [c, a], "manual", manual)).toEqual([b, c, a, d]);
+  expect(displayOrder(views, [a, c], "manual", [b.provider, "bad", b.provider])).toEqual([b, a, c, d]);
+});
+
 test("example quotas cannot drive real recommendations, cross-machine conflicts or attention marks", () => {
   const demo = read({ google: { ...sample(2), plan: "Demo" }, openai: { ...sample(99), plan: "Sample" } });
   const real = read({ google: { at, windows: [window(49, 1)] }, xai: sample(39) });
@@ -95,7 +156,32 @@ test("example quotas cannot drive real recommendations, cross-machine conflicts 
   expect(otherAccount(entries, selected, at)).toBeNull();
 });
 
-test("the reader uses the machine's state folder, refuses links and caps the snapshot", () => {
+test("Windows reads local quotas and the model list without a shell or a provider process", () => {
+  const home = mkdtempSync(join(tmpdir(), "usage native-"));
+  const dir = join(home, "herdr-usage");
+  mkdirSync(dir);
+  const file = join(dir, "usage.json");
+  writeFileSync(file, "\uFEFF" + JSON.stringify({ openai: sample(16) }));
+  const local = nativeRead(home, WIN_COLLECT);
+  expect(local.status).toBe(0);
+  expect(readSources(local.stdout.replace(/\r?\n/g, "\r\n")).readings.openai.windows[0].usedPct).toBe(16);
+  const [command, args, opts] = windowsCall(WIN_COLLECT, [], null, 6000, home);
+  expect(command).toBe("bun.exe");
+  expect(args).toEqual(["--no-env-file", "-e", WIN_COLLECT]);
+  expect(opts).toMatchObject({ on: null, timeout: 6000, cwd: home });
+  writeFileSync(file, "x".repeat(65537));
+  expect(nativeRead(home, WIN_COLLECT).status).toBe(4);
+  const config = { models: [{ harness: "codex", model: "gpt-test" }] };
+  mkdirSync(join(home, "crewdesk"));
+  writeFileSync(join(home, "crewdesk", "models.json"), JSON.stringify(config));
+  expect(JSON.parse(nativeRead(home, WIN_MODELS).stdout)).toEqual({ config, installed: [] });
+  const linked = join(home, "linked");
+  mkdirSync(linked);
+  symlinkSync(dir, join(linked, "herdr-usage"), process.platform === "win32" ? "junction" : "dir");
+  expect(nativeRead(home, WIN_COLLECT, linked).status).toBe(2);
+});
+
+test.skipIf(process.platform === "win32")("the reader uses the machine's state folder, refuses links and caps the snapshot", () => {
   const home = mkdtempSync(join(tmpdir(), "usage-view-"));
   const state = join(home, "test state");
   const readFile = (xdg = "") => spawnSync("sh", ["-c", COLLECT_SCRIPT], {
@@ -179,7 +265,7 @@ test("the optional Claude command saves only quota fields, keeping the original 
   const input = JSON.stringify({ unrelated: "synthetic", rate_limits: { ...limits, extra: "synthetic" } });
   expect(statusLine(home, input)).toMatchObject({ status: 0, stdout: "5h 27% · 7d 42%\n", stderr: "" });
   const text = readFileSync(file, "utf8");
-  expect(statSync(file).mode & 0o777).toBe(0o600);
+  if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(JSON.parse(text)).toEqual({
     anthropic: { at: expect.any(Number), windows: [
       { lengthMinutes: 300, usedPct: 27.4, resetsAt: new Date(reset * 1000).toISOString() },
@@ -189,14 +275,14 @@ test("the optional Claude command saves only quota fields, keeping the original 
   expect(statusLine(home, input).status).toBe(0);
   expect(readFileSync(file, "utf8")).toBe(text);
   writeFileSync(join(dir, "usage.json"), JSON.stringify({ google: sample(36), anthropic: { ...sample(12), plan: "Demo" } }));
-  const result = spawnSync("sh", ["-c", COLLECT_SCRIPT], { encoding: "utf8", env: { HOME: home, XDG_STATE_HOME: home, PATH: process.env.PATH } });
+  const result = process.platform === "win32" ? nativeRead(home, WIN_COLLECT) : spawnSync("sh", ["-c", COLLECT_SCRIPT], { encoding: "utf8", env: { HOME: home, XDG_STATE_HOME: home, PATH: process.env.PATH } });
   expect(result.status).toBe(0);
   const { readings } = readSources(result.stdout);
   expect(readings.anthropic.windows[0].usedPct).toBe(27.4);
   expect(readings.google.windows[0].usedPct).toBe(36);
 });
 
-test("the Claude command keeps errors generic and refuses an existing link", () => {
+test.skipIf(process.platform === "win32")("the Claude command keeps errors generic and refuses an existing link", () => {
   const home = mkdtempSync(join(tmpdir(), "usage-guard-"));
   const dir = join(home, "herdr-usage");
   mkdirSync(dir);

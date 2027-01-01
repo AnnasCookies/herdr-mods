@@ -1,5 +1,6 @@
 // One explicit Herdr action per process. Source bytes, screenshots and the recipient's
 // machine never appear in the argument list. Native actions do not start a web server.
+import { clipboardPNG } from "./windows.js";
 import { createHash } from "node:crypto";
 import { lstatSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -133,6 +134,10 @@ async function attachment(data) {
 }
 
 async function clipboard() {
+  if (process.platform === "win32") {
+    try { return clipboardPNG(); }
+    catch { fail("No PNG available. Copy an image or attach a PNG instead."); }
+  }
   const wayland = process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === "wayland";
   const cmd =
     process.platform === "darwin"
@@ -175,7 +180,7 @@ function readAttachment(directory, name) {
   privateDirectory(directory);
   const file = join(directory, name);
   const stat = lstatSync(file);
-  if (!stat.isFile() || stat.nlink !== 1 || stat.mode & 0o077 || stat.uid !== process.getuid()) fail(invalid);
+  if (!stat.isFile() || stat.nlink !== 1 || (process.platform !== "win32" && (stat.mode & 0o077 || stat.uid !== process.getuid()))) fail(invalid);
   const data = limitedRead(file, MAX_PNG);
   if (name !== hash(data) + ".png") fail("An attachment changed. Attach the screenshot again.");
   return data;

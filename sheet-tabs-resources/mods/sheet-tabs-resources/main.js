@@ -6,6 +6,7 @@ import { View, div, svg, image, PathBuilder, Background } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings } from "herdr";
 // Side panel (edit 1 of 6): its code, in place of the shipped tab bar's own.
+import { SidebarPanel } from "./spaces.js";
 import { fitViews } from "./panel.js";
 import { SidePanel, panelButtons, panelNow, renderStrip, renderViewsMenu, viewsMenu } from "./side.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
@@ -47,6 +48,11 @@ function mix(background, foreground, weight) {
 export default class Tabs extends View {
   init(_props, cx) {
     // Side panel (edit 2 of 6): opened as the popup listing views, or as the strip above the panel.
+    const part = props()?.part;
+    if (part === "top" || part === "spaces") {
+      this.sidebarPanel = new SidebarPanel(cx, part);
+      return;
+    }
     if (props()?.views) {
       this.viewsMenu = viewsMenu(props().views, cx);
       return;
@@ -176,6 +182,7 @@ export default class Tabs extends View {
   render(cx) {
     const t = theme();
     // Side panel (edit 4 of 6).
+    if (this.sidebarPanel) return this.sidebarPanel.render(t);
     if (this.viewsMenu) return renderViewsMenu(t, this.viewsMenu);
     if (this.strip) return renderStrip(t, this, cx);
     if (this.menu) return this.renderMenu(t);

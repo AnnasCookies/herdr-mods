@@ -8,7 +8,7 @@ import * as procs from "../mods/resource-tree/procs.js";
 
 const {
   parseSample, buildTree, termsOn, kindOf, sortTree, filterTree, shareOf, fmtCpu, fmtCores, fmtHot,
-  jumpOf, visibleRows, allIds, etimeSeconds, fmtAge, ageLevel, REDUCE_AWK, SAMPLE_SCRIPT,
+  jumpOf, visibleRows, allIds, etimeSeconds, fmtAge, ageLevel, REDUCE_AWK, SAMPLE_SCRIPT, WINDOWS_SAMPLE, readProcessSample,
   tagMachine, byMachine, groupOf,
 } = procs as any;
 
@@ -339,6 +339,72 @@ const at = (up: number, { cpu = "", online = 8 as number | null, procs = [] as s
   "@MemTotal: 32000000", "@MemAvailable: 8000000", ...(cpu ? [`@cpu cpu  ${cpu}`] : []), ...extra, "@stat", ...procs,
 ].join("\n");
 const two = (a: Parameters<typeof at>[1], b: Parameters<typeof at>[1], gap = 3, opts = {}) => parseSample(at(1000 + gap, b), parseSample(at(1000, a)), opts);
+
+// CIM working sets are bytes. Process time and PID 0's aggregate idle time are 100 ns ticks.
+const winSample = (up: number, idle: number, ticks: number, start = 400000000) => [
+  "@os windows", "@ncpu 4", "@clk 10000000", "@uptime " + up, "@MemTotal: 1000000", "@MemAvailable: 250000",
+  "@disk 12000 8000", "@win", "@idle " + idle,
+  "100 4 4096 10000000 100000000 1 pwsh",
+  `101 100 8192 ${ticks} ${start} 12 codex`,
+  "102 101 2048 1000000 500000000 2 Tool Agent",
+  "103 100 4096 1000000 1000000 1 Old", // Parent PID now belongs to a newer process.
+  "104 100 0 100000 0 1 invalid/path",
+].join("\r\n");
+
+test("Windows CPU uses aggregate idle deltas and process time, with a real terminal tree", () => {
+  const a = parseSample(winSample(100, 50000000, 10000000));
+  expect(a.cpu).toBeNull();
+  // Two seconds on four cores gives eight processor seconds, five idle and three busy.
+  const b = parseSample(winSample(102, 100000000, 30000000), a);
+  expect(b.cpu).toBeCloseTo(37.5);
+  expect(b.procs.size).toBe(4);
+  expect(b.procs.get(101)).toMatchObject({ comm: "codex", args: "", rss: 8192, ageS: 62, threads: 12, cores: 1, hotFor: 2 });
+  expect(b.procs.get(102).comm).toBe("Tool Agent");
+  expect(b.procs.get(103).ppid).toBe(0);
+  expect(b.memTotal).toBe(1000000 * 1024);
+  expect(b.memUsed).toBe(750000 * 1024);
+  expect(b.disk).toEqual({ used: 12000 * 1024, total: 20000 * 1024 });
+  const roots = buildTree(b, termsOn(raw, null), []);
+  const rows = visibleRows(roots, allIds(roots)).map((r: any) => r.node);
+  expect(rows.filter((n: any) => n.kind === "proc").map((n: any) => n.pid)).toEqual([100, 101, 102]);
+  expect(rows.find((n: any) => n.kind === "term")).toMatchObject({ address: "t9", mem: 14336, cpu: 25 });
+  const agent = rows.find((n: any) => n.pid === 101);
+  expect(endable(agent, b)).toBeNull();
+  expect(endable({ ...agent, uid: 10 }, { ...b, uid: 10 })).toBeNull();
+  expect(endable({ ...agent, uid: -1 }, { os: "linux", uid: -1 })).toBeNull();
+  expect(addHistory(addHistory([], a), b).at(-1)).toEqual({ at: 102, cpu: 37.5, mem: 75 });
+});
+
+test("Windows counter resets, hidden time and PID reuse do not inherit old CPU", () => {
+  const a = parseSample(winSample(100, 50000000, 10000000));
+  expect(parseSample(winSample(102, 1, 30000000), a).cpu).toBeNull();
+  expect(parseSample(winSample(90, 60000000, 30000000), a).cpu).toBeNull();
+  expect(parseSample(winSample(130, 60000000, 30000000), a, { maxGap: 9 }).cpu).toBeNull();
+  const reused = parseSample(winSample(102, 60000000, 5000000, 1010000000), a);
+  expect(reused.procs.get(101).cores).toBeCloseTo(0.25);
+  expect(reused.procs.get(101).hotFor).toBeNull();
+  expect(reused.procs.get(102).ppid).toBe(0);
+});
+
+test("local Windows uses PowerShell directly and a remote machine remembers its own platform", async () => {
+  const calls: string[] = [];
+  const windows = winSample(100, 50000000, 10000000);
+  const linux = sample(100000, 0);
+  const exec = async (command: string, args: string[], opts: { on: string | null }) => {
+    calls.push(command + " " + (opts.on ?? "here"));
+    if (command === "sh" && opts.on === "other") throw new Error("not installed");
+    if (command === "powershell.exe") expect(args).toEqual(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_SAMPLE]);
+    return { code: 0, stdout: command === "sh" ? linux : windows };
+  };
+  expect(await readProcessSample(exec, null, "windows")).toBe(windows);
+  expect(await readProcessSample(exec, "other", "linux")).toBe(windows);
+  expect(await readProcessSample(exec, "other", "linux", "windows")).toBe(windows);
+  expect(await readProcessSample(exec, "server", "windows")).toBe(linux);
+  expect(calls).toEqual(["powershell.exe here", "sh other", "powershell.exe other", "powershell.exe other", "sh server"]);
+  expect(WINDOWS_SAMPLE).not.toMatch(/CommandLine|ExecutablePath|Stop-Process|GetOwner/i);
+  const fail = async () => ({ code: 1, stdout: "", stderr: "private error" });
+  await expect(readProcessSample(fail, null, "windows")).rejects.toThrow("Cannot read Windows process counters");
+});
 
 test("the machine's CPU is the share of /proc/stat that wasn't idle or waiting on disk", () => {
   // user nice system idle iowait irq softirq steal guest guest_nice

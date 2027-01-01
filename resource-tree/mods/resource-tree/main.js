@@ -7,7 +7,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { appHome, checking, exec, hc, machines, notify, panes, run, spaces, terminals, theme, window } from "herdr";
 import {
-  SAMPLE_SCRIPT, SORT_KEYS, ageLevel, allIds, buildTree, filterTree, fmtAge, fmtCores, fmtCpu, fmtHot, fmtMem,
+  powershellArgs, readProcessSample, SORT_KEYS, ageLevel, allIds, buildTree, filterTree, fmtAge, fmtCores, fmtCpu, fmtHot, fmtMem,
   byMachine, jumpOf, parseSample, shareOf, sortTree, tagMachine, termsOn, visibleRows,
 } from "./procs.js";
 import {
@@ -43,6 +43,16 @@ const INDENT = 12;
 const COLS = { jump: 20, bar: 40, mem: 54, cpu: 34, age: 28 };
 const SPARK = 24;
 const ICON_CHECK = "cd icons && ls *.svg && echo '<<colour>>' && grep -lE 'fill=\"#|fill:#|stop-color|fill=\"url' *.svg";
+
+const WINDOWS_ICONS = String.raw`
+$ErrorActionPreference = 'Stop'
+$icons = Get-ChildItem -LiteralPath 'icons' -Filter '*.svg' -File
+$icons.Name
+'<<colour>>'
+foreach ($icon in $icons) {
+  if ([IO.File]::ReadAllText($icon.FullName) -match '(fill="|fill:|stop-color)\s*#|fill="url') { $icon.Name }
+}
+`;
 
 const keyOf = (machine) => machine ?? LOCAL;
 const nameOf = (machine) => machine ?? "This computer";
@@ -85,7 +95,11 @@ export default class Resources extends View {
     // Herdr's program icons live in this computer's app home, whichever machine is shown.
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("sh", ["-c", ICON_CHECK], { cwd: appHome(), timeout: 5000 });
+        const options = { cwd: appHome(), timeout: 5000 };
+        const r = window()?.platform === "windows"
+          ? await exec("powershell.exe", powershellArgs(WINDOWS_ICONS), options)
+          : await exec("sh", ["-c", ICON_CHECK], options);
+        if (r.code !== 0) throw new Error("Could not read program icons");
         const [names = "", colour = ""] = r.stdout.split("<<colour>>");
         const keys = (s) => s.split("\n").map((l) => l.trim().replace(/\.svg$/, "")).filter(Boolean);
         this.icons = new Set(keys(names));
@@ -163,7 +177,6 @@ export default class Resources extends View {
       // The first reading has no CPU yet, so the second follows quickly.
       const every = st.snap && st.snap.cpu === null && !st.history.some((h) => h.cpu !== null) ? 2000 : everyOf(machine);
       if (now - st.tried < every - 500) continue;
-      if (!machine && window()?.platform === "windows") { this.fail(st, "Process figures need Linux or macOS; this machine runs Windows.", cx); continue; }
       if (machine && machines().find((m) => m.name === machine)?.layout === "unavailable") {
         this.fail(st, "Herdr can't reach it. Check it with hc machine ls.", cx);
         continue;
@@ -177,11 +190,10 @@ export default class Resources extends View {
     st.tried = Date.now();
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("sh", ["-c", SAMPLE_SCRIPT], { on: machine, timeout: machine ? 15000 : 8000 });
+        const data = await readProcessSample(exec, machine, window()?.platform, st.prev?.os);
         const arrived = Date.now();
-        if (r.code !== 0 && !r.stdout) throw new Error(r.stderr.trim() || `sampler exited ${r.code}`);
-        const snap = parseSample(r.stdout, st.prev, { maxGap: (everyOf(machine) * 3) / 1000 });
-        if (!snap.procs.size) throw new Error("No processes read (is /proc or ps there?)");
+        const snap = parseSample(data, st.prev, { maxGap: (everyOf(machine) * 3) / 1000 });
+        if (!snap.procs.size) throw new Error("The process reader returned no usable rows.");
         const terms = termsOn(terminals(), machine, this.pids);
         await this.resolvePids(terms, snap);
         // Tagged with the machine so its ids can't collide with another machine's (pids repeat).
@@ -231,6 +243,11 @@ export default class Resources extends View {
     this.confirm = null;
     if (!c) return;
     const st = this.state.get(c.k);
+    if (!st?.snap || st.error || endable(c.node, st.snap) === null) {
+      this.note = "Cannot verify this process. Nothing was ended.";
+      cx.notify();
+      return;
+    }
     const args = endArgs(c.node, Date.now(), c.signal);
     if (!args) { this.note = `${c.label} is too new to check safely. Select it again in a few seconds.`; cx.notify(); return; }
     cx.spawn(async (cx) => {
@@ -340,6 +357,7 @@ export default class Resources extends View {
       // Inside a limit the load average is the whole host's, which would read against the wrong cores.
       snap.load && !snap.limited ? `Load ${snap.load[0].toFixed(1)}` : "",
       disk !== null ? `Disk ${Math.round(disk)}% full` : "",
+      snap.os === "windows" ? "Windows · read-only" : "",
     ].filter(Boolean).join(" · ");
     return box
       .child(this.metric(t, `rt-mem-${k}`, "Memory", mem, h.mem === "ok" ? t.accent : levelInk(t, h.mem),
@@ -350,7 +368,9 @@ export default class Resources extends View {
         `Share of this whole machine: 100% is every logical CPU busy (each hyper-thread, performance core and efficiency core counts as one). One program flat out on one core reads ${fmtCpu(shareOf(1, snap.ncpu))} here.${limit}`,
         st.history, "cpu"))
       .when(Boolean(extras), (el) => el.child(div().id(`rt-x-${k}`).pl(PAD + 18).pr(PAD).min_w(0).truncate().text_size(TEXT.micro).text_color(t.dim)
-        .tooltip(`Load is the number of programs running or waiting, averaged over a minute. Disk is the one holding your home folder.`).child(extras)))
+        .tooltip(snap.os === "windows"
+          ? "Disk is the one holding your home folder. Use Task Manager to end a Windows process."
+          : "Load is the number of programs running or waiting, averaged over a minute. Disk is the one holding your home folder.").child(extras)))
       .children(h.issues.filter((i) => i.detail).map((i) => div().pl(PAD + 18).pr(PAD).text_size(TEXT.small).text_color(levelInk(t, i.level)).child(`${i.word}: ${i.detail}`)));
   }
 

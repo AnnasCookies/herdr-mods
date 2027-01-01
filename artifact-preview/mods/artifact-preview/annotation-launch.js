@@ -10,6 +10,7 @@ import { fileUrl, MAX_SHOT_HEIGHT, exitMessage } from "./render.js";
 export function annotatable(s) {
   if (!s || s.loading || s.note || s.error) return false;
   if (s.kind === "pdf") return Boolean(s.pdfPath && s.pages);
+  if (s.kind === "html" && s.large) return Boolean(s.image);
   if (s.kind === "image" || s.kind === "svg") return Boolean(s.image);
   return ["html", "markdown", "text"].includes(s.kind) && typeof s.text === "string";
 }
@@ -69,11 +70,13 @@ function describe(view, base, native, recipient) {
     key: sha1(
       JSON.stringify([current.machine ?? null, current.url || current.path, s.kind, s.kind === "html" ? width : null]),
     ),
-    name,
+    // Large reports are annotated against the rendered image. Neither editor
+    // needs the source HTML or the data embedded in it.
+    name: s.large ? name + ".png" : name,
     title: clean(current.title || name, 180),
     path: current.url ? name : current.path,
     machine: current.machine ?? null,
-    kind: s.kind,
+    kind: s.large ? "image" : s.kind,
     page,
     pages: s.pages || 1,
     width,
@@ -83,14 +86,14 @@ function describe(view, base, native, recipient) {
     temporaryAsset,
     asset: temporaryAsset ? base + ".txt" : s.pdfPath || picture,
     picture:
-      s.kind === "html"
+      s.kind === "html" && !s.large
         ? picture
         : native && view.annotations?.picture
           ? `${appHome()}/${view.annotations.picture.image}`
           : null,
     ...(native ? { native } : {}),
     revision: s.kind === "html" ? "html-" + width : "1",
-    initial: { version: 1, marks, edits: [], view: s.kind === "html" && !marks.length ? "document" : surface },
+    initial: { version: 1, marks, edits: [], view: s.kind === "html" && !s.large && !marks.length ? "document" : surface },
   };
 }
 
@@ -110,6 +113,7 @@ async function textSheet(descriptor, base, created) {
     [enc(fileUrl(src)), enc(output), "900", String(MAX_SHOT_HEIGHT), "off"],
     null,
     50000,
+    "html",
   );
   if (result.code !== 0)
     throw new Error(
@@ -152,6 +156,7 @@ export async function annotationTask(view, native, recipient = null) {
       [directory],
       null,
       5000,
+      "prepare",
     );
     if (prepare.code === 7) throw new Error("Install Bun on this computer to open annotations.");
     if (prepare.code !== 0) throw new Error("Could not prepare a private folder for annotations.");

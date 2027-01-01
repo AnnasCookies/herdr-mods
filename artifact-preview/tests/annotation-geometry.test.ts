@@ -4,7 +4,7 @@ import * as geometry from "../mods/artifact-preview/annotation-geometry.js";
 // @ts-expect-error TS7016: Herdr ships the mod as plain JavaScript.
 import { validateState } from "../mods/artifact-preview/annotation-model.js";
 
-const { pageBox, pagePoint, pagePan, panTo, badgePosition, beginGesture, advanceGesture, finishGesture } = geometry;
+const { pageBox, pagePoint, pagePan, panTo, wheelZoom, zoomPage, badgePosition, beginGesture, advanceGesture, finishGesture } = geometry;
 type Point = { x: number; y: number };
 const natural = { width: 1000, height: 500 };
 const box = pageBox(natural, 1016, 516, "actual");
@@ -47,6 +47,46 @@ test("app zoom cancels in event coordinates, margins reject a press and release 
   expect(hit(2, -1, 30)).toBeNull();
   expect(hit(2, -1, 260, true)).toEqual({ x: 0, y: 1 });
   expect(pagePoint({ position: { x: 1, y: 2 } })).toBeNull();
+});
+
+test("Ctrl-wheel and pinch keep a scrolled point under the cursor across app scales", () => {
+  const page = { width: 1280, height: 8000 };
+  for (const dpi of [1, 1.5, 2]) {
+    const old = pageBox(page, 640, 480, 1);
+    const view = { width: 640, height: 480, zoom: 1, pan: { box: old, x: 246, y: 4121, src: "page.png" } };
+    const anchor = pagePoint({ local_position: { x: 114 * dpi, y: 260 * dpi }, bounds: { width: 640 * dpi, height: 480 * dpi } });
+    const before = { x: (114 - old.left + view.pan.x) / old.w, y: (260 - old.top + view.pan.y) / old.h };
+    const up = wheelZoom({ modifiers: { control: true }, delta_lines: { y: 3 } });
+    expect(up).toBeCloseTo(1.15);
+    expect(zoomPage(view, page, up, anchor)).toBe(true);
+    expect(view.pan.src).toBe("page.png");
+    expect(view.pan.box.left + view.pan.box.w * before.x - view.pan.x).toBeCloseTo(114);
+    expect(view.pan.box.top + view.pan.box.h * before.y - view.pan.y).toBeCloseTo(260);
+    const down = wheelZoom({ modifiers: { platform: true }, delta: { y: -60 } });
+    zoomPage(view, page, down, anchor);
+    expect(view.zoom).toBeCloseTo(1);
+    expect(view.pan.x).toBeCloseTo(246);
+    expect(view.pan.y).toBeCloseTo(4121);
+    zoomPage(view, page, 1.08, anchor);
+    expect(view.zoom).toBeCloseTo(1.08);
+  }
+});
+
+test("wheel without Ctrl scrolls, zoom stays bounded and a newly sized report starts at the top", () => {
+  expect(wheelZoom({ delta: { y: 55 } })).toBeNull();
+  expect(wheelZoom({ delta: { y: 55 }, modifiers: { shift: true } })).toBeNull();
+  const page = { width: 1280, height: 8000 };
+  const old = pageBox(page, 320, 340, "width");
+  const view = { width: 720, height: 390, zoom: "width" as string | number, pan: { x: 0, y: 0, box: old } };
+  expect(pagePan(pageBox(page, view.width, view.height, "width"), view.pan).y).toBe(0);
+  for (const bad of [0, NaN, -1, Infinity]) expect(zoomPage(view, page, bad)).toBe(false);
+  zoomPage(view, page, 5000);
+  expect(view.zoom).toBe(6);
+  expect(zoomPage(view, page, 1.2)).toBe(false);
+  zoomPage(view, page, 0.00001);
+  expect(view.zoom).toBe(0.025);
+  expect(view.pan.x).toBe(0);
+  expect(view.pan.y).toBe(0);
 });
 
 test("a tap makes one pin, a reverse drag makes a highlight, Shift constrains in page pixels", () => {

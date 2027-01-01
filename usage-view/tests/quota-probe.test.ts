@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { providerView, recommendation } from "../mods/usage-view/usage.js";
 import { BACKGROUND_PROBES, COLLECT_SCRIPT, PROBES, readSources } from "../mods/usage-view/sources.js";
 
 const reset = new Date(Date.now() + 3_600_000).toISOString();
@@ -35,7 +36,9 @@ case "${cli} $*" in
   "agy --help") printf '  --no-server\\n  usage    Show account quota usage\\n' >&2 ;;
   "grok --version") echo "grok $VERSION" ;;
   "grok --help") echo "  usage    Show plan usage" ;;
-  "agy --no-server usage --json"|"grok usage --json") echo "discard" >&2; printf '%s' "$OUTPUT"; exit "$EXIT" ;;
+  "agy --no-server usage --json"|"grok usage --json")
+    if [ "$EXIT" = 19 ]; then echo "Not signed in. Run grok login. PRIVATE" >&2; exit 1; fi
+    echo "discard" >&2; printf '%s' "$OUTPUT"; exit "$EXIT" ;;
   *) exit 99 ;;
 esac
 `, { mode: 0o700 });
@@ -48,7 +51,7 @@ esac
   return { bin, dir, calls, run, read: () => readSources(run(COLLECT_SCRIPT).stdout).readings };
 }
 
-test("quota reads are passive and only explicit probes call fixed usage commands", () => {
+test.skipIf(process.platform === "win32")("quota reads are passive and only explicit probes call fixed usage commands", () => {
   const { dir, calls, run, read } = fixture();
   expect(BACKGROUND_PROBES).toEqual(["google", "xai"]);
   expect(read().google.reason).toEqual("no-source");
@@ -67,7 +70,40 @@ test("quota reads are passive and only explicit probes call fixed usage commands
   }
 });
 
-test("old Grok, incomplete or malformed data and provider errors cannot refresh a snapshot", () => {
+test("a Grok allowance with no period displays its percentage and reset without claiming a week", () => {
+  const source = (lengthMinutes: number | null, usedPct: number, resetsAt: string | null) =>
+    readSources(["{}", "@claude", "{}", "@agy", "{}", "@grok", JSON.stringify({
+      xai: { at: Date.now(), windows: [{ lengthMinutes, usedPct, resetsAt }] },
+    })].join("\n")).readings.xai;
+  const actual = source(null, 42.5, reset);
+  expect(actual.windows).toMatchObject([{ lengthMinutes: null, usedPct: 42.5, resetsAtMs: Date.parse(reset) }]);
+  const nowMs = Date.now();
+  const v = providerView(actual, { nowMs });
+  expect(v.stale).toBe(false);
+  expect(v.windows[0].elapsedPct).toBeNull();
+  expect(recommendation([v], nowMs).first).toBeNull();
+  expect(providerView(source(null, 99, reset), { nowMs }).exhausted).toBe(true);
+  expect(source(83, 10, reset).reason).toBe("unparseable");
+  expect(source(null, 10, null).reason).toBe("unparseable");
+  expect(source(null, 125, reset).reason).toBe("unparseable");
+});
+
+test.skipIf(process.platform === "win32")("Grok 2 can report complete plan usage with an explicitly null period", () => {
+  const { dir, run, read } = fixture();
+  const result = run(PROBES.xai.script, { ...grok, period: null, payAsYouGo: { ignored: true } }, "2.0.31");
+  expect(result).toMatchObject({ status: 0, stdout: "", stderr: "" });
+  const saved = JSON.parse(readFileSync(join(dir, "grok.json"), "utf8"));
+  expect(saved).toEqual({ xai: { at: expect.any(Number), windows: [
+    { lengthMinutes: null, usedPct: 77.5, resetsAt: reset },
+  ] } });
+  expect(read().xai.windows[0].lengthMinutes).toBeNull();
+  expect(run(PROBES.xai.script, { ...grok, period: null, partialFailure: true }).status).toBe(6);
+  expect(run(PROBES.xai.script, { ...grok, period: null, resetsAt: null }).status).toBe(6);
+  expect(run(PROBES.xai.script, { ...grok, period: undefined }).status).toBe(6);
+  expect(JSON.parse(readFileSync(join(dir, "grok.json"), "utf8"))).toEqual(saved);
+});
+
+test.skipIf(process.platform === "win32")("old Grok, incomplete or malformed data and provider errors cannot refresh a snapshot", () => {
   const { dir, calls, run } = fixture();
   expect(run(PROBES.xai.script, grok, "1.0.116")).toMatchObject({ status: 8, stdout: "", stderr: "" });
   expect(readFileSync(calls, "utf8").trim()).toBe("grok --version");
@@ -75,6 +111,7 @@ test("old Grok, incomplete or malformed data and provider errors cannot refresh 
   expect(run(PROBES.xai.script, grok).status).toBe(0);
   const saved = () => readFileSync(join(dir, "grok.json"), "utf8");
   const first = saved();
+  expect(run(PROBES.xai.script, grok, "2.0.31", "19")).toMatchObject({ status: 9, stdout: "", stderr: "" });
   expect(run(PROBES.xai.script, grok, "2.0.0", "1")).toMatchObject({ status: 5, stdout: "", stderr: "" });
   for (const invalid of [
     { usedPercent: null }, { usedPercent: 101 }, { partialFailure: "unavailable" }, { period: "unknown" },
@@ -83,7 +120,7 @@ test("old Grok, incomplete or malformed data and provider errors cannot refresh 
   expect(saved()).toBe(first);
 });
 
-test("Agy requires both Gemini windows and never infers a missing percentage from a reset", () => {
+test.skipIf(process.platform === "win32")("Agy requires both Gemini windows and never infers a missing percentage from a reset", () => {
   const { dir, run, read } = fixture();
   const five = bucket("5h", 0.6);
   const week = bucket("weekly", 1);
@@ -96,7 +133,7 @@ test("Agy requires both Gemini windows and never infers a missing percentage fro
   expect(read().google.windows[1]).toMatchObject({ usedPct: 0, resetsAtMs: null });
 });
 
-test("a writable CLI or a command without a usage verb is never used to check quota", () => {
+test.skipIf(process.platform === "win32")("a writable CLI or a command without a usage verb is never used to check quota", () => {
   const { bin, calls, run } = fixture();
   const path = join(bin, "grok");
   chmodSync(path, 0o777);
@@ -108,7 +145,7 @@ test("a writable CLI or a command without a usage verb is never used to check qu
   expect(readFileSync(calls, "utf8")).toBe("--version\n--help\n");
 });
 
-test("a linked destination is never read or replaced by a probe", () => {
+test.skipIf(process.platform === "win32")("a linked destination is never read or replaced by a probe", () => {
   const { dir, run } = fixture();
   mkdirSync(dir);
   const target = join(dir, "usage.json");

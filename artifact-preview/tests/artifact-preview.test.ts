@@ -23,6 +23,17 @@ test("recent files and terminal clicks use the terminal folder without an agent 
   expect(linkTarget({ raw: "./app.ts" }, source)).toBeNull();
 });
 
+test("raw terminal links decode once while a verified path keeps its literal name", () => {
+  const source = { machine: "studio", cwd: "/work" };
+  expect(linkTarget({ raw: "/reports/File%20finder.html" }, source)).toEqual({ path: "/reports/File finder.html", machine: "studio" });
+  expect(linkTarget({ raw: "file:///D:/reports/Jos%C3%A9%20notes.pdf:7" }, source)?.path).toBe("D:/reports/José notes.pdf");
+  expect(linkTarget({ raw: "x%2520y.png" }, source)?.path).toBe("/work/x%20y.png");
+  expect(linkTarget({ raw: "x%20y.png", path: "/work/x%20y.png" }, source)?.path).toBe("/work/x%20y.png");
+  for (const raw of ["%2e%2e/page.html", "bad%2Fpath.html", "bad%5Cpath.md", "%00.png", "%c3.pdf"]) {
+    expect(linkTarget({ raw }, source)).toBeNull();
+  }
+});
+
 test("the default configuration ignores board links and addresses left in shared state", () => {
   expect(boardBase(board)).toBeNull();
   expect(boardList(board)).toEqual([]);
@@ -35,7 +46,7 @@ test("without a board, list, fetch and push stop before running any program", as
   // Run the real feed methods with a private stand-in for Herdr. Shared state imitates an
   // earlier installation that had both a board and automatic uploads switched on.
   const folder = mkdtempSync(join(tmpdir(), "preview-offline-"));
-  for (const file of ["feeds", "host", "config", "artifacts", "review", "scripts", "links", "board"]) {
+  for (const file of ["feeds", "host", "wire", "config", "artifacts", "review", "scripts", "links", "board"]) {
     const source = readFileSync(join(mod, file + ".js"), "utf8");
     writeFileSync(join(folder, file + ".js"), source.replace('from "herdr"', 'from "./herdr.js"'));
   }
@@ -135,4 +146,106 @@ test("feedback cannot silently switch to another agent or include unselected tex
     const batch = toBatch({ items: [{ id: "first", type: "comment", text: "note", anchor: old }], file: { path: "/work/example" } }, 1);
     expect(JSON.stringify(batch)).not.toContain("marker");
   }
+});
+
+test("Windows drive links retain their volume and use a local base URL", () => {
+  expect(linkTarget({ path: String.raw`D:\docs\win.html` }, { cwd: "C:/temp" }))
+    .toEqual({ path: "D:/docs/win.html", machine: null });
+  expect(linkTarget({ raw: String.raw`reports\plot.png` }, { cwd: String.raw`D:\work` })?.path).toBe("D:/work/reports/plot.png");
+  expect(stageHtml("<head></head>", String.raw`D:\work\Q&A folder`)).toContain('<base href="file:///D:/work/Q%26A%20folder/">');
+  expect(stageHtml("<head></head>", "/")).toContain('<base href="file:///">');
+});
+
+test.skipIf(process.platform !== "win32")("Windows helpers browse and read a synthetic file without a Unix shell", () => {
+  const dir = mkdtempSync(join(tmpdir(), "preview-win-"));
+  const input = join(dir, "sample & spaces.html");
+  const page = "<h1>Sample</h1>";
+  writeFileSync(input, page);
+  const run = (op: string, path: string, ...args: string[]) => spawnSync(process.execPath, [
+    "--no-env-file", join(mod, "windows.js"), op, Buffer.from(path).toString("base64"), ...args,
+  ], { cwd: dir, encoding: "utf8", timeout: 10000 });
+  expect(run("recent", dir).stdout).toContain("sample & spaces.html");
+  expect(run("dir", dir).stdout).toContain("sample & spaces.html");
+  expect(run("stat", input).status).toBe(0);
+  expect(run("chunk", input, "0", String(page.length)).stdout).toBe(Buffer.from(page).toString("base64"));
+  expect(run("stat", "relative-path.html").status).not.toBe(0);
+  expect(run("stat", input + ":stream").status).not.toBe(0);
+});
+
+test("HTML limits are whole MiB and independent of editing and automatic publication", async () => {
+  const { htmlLimit, DEFAULT_HTML_MIB, MAX_TEXT_BYTES, INLINE_HTML_BYTES } = await import("../mods/artifact-preview/artifacts.js");
+  const { boardLimit, autoSafe, MAX_AUTO_BYTES } = await import("../mods/artifact-preview/board.js");
+  expect(DEFAULT_HTML_MIB).toBe(128);
+  expect([1, " 81 ", 128, 512].map(htmlLimit)).toEqual([1, 81, 128, 512]);
+  for (const value of [0, -1, 513, "125MB", "8.5", true, 2.5, NaN, Infinity, [128]]) expect(htmlLimit(value)).toBeNull();
+  expect(MAX_TEXT_BYTES).toBe(1024 ** 2);
+  expect(INLINE_HTML_BYTES).toBe(8 * 1024 ** 2);
+  expect(boardLimit("html", 128)).toBe(128 * 1024 ** 2);
+  expect(boardLimit("html", 512)).toBe(200 * 1024 ** 2);
+  expect(boardLimit("pdf", 128)).toBe(25 * 1024 ** 2);
+  expect(MAX_AUTO_BYTES).toBe(10 * 1024 ** 2);
+  expect(autoSafe("/reports/report.html", 84_468_871)).toBe(false);
+});
+
+test("interactive report chunks stay private, ordered and bounded without a real link", async () => {
+  const { appendReport } = await import("../mods/artifact-preview/report-transfer.js");
+  const { REPORT_HEADER } = await import("../mods/artifact-preview/render.js");
+  const home = mkdtempSync(join(tmpdir(), "preview report-"));
+  const dir = join(home, "data", "artifact-preview", "reports");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const part = join(dir, ".pending.1234567890");
+  writeFileSync(part, "", { mode: 0o600 });
+  const arg = ["studio", Buffer.from("/work/report.html").toString("base64"), part, "0", "4"];
+  const original = process.cwd();
+  try {
+    process.chdir(home);
+    const load = (args: string[], value = "demo") => appendReport(args, () => Buffer.from(value));
+    expect(() => load(arg, "bad")).toThrow();
+    expect(() => load(["--help", ...arg.slice(1)])).toThrow();
+    expect(() => load([...arg.slice(0, 2), join(home, "outside"), "0", "4"])).toThrow();
+    expect(() => load([...arg.slice(0, 3), "0", "4194305"])).toThrow();
+    expect(readFileSync(part).length).toBe(0);
+    load(arg);
+    expect(() => load(arg)).toThrow();
+    load([...arg.slice(0, 3), "4", "4"], "page");
+    expect(readFileSync(part, "utf8")).toBe(REPORT_HEADER + "demopage");
+    expect(REPORT_HEADER).toContain("Content-Security-Policy");
+  } finally { process.chdir(original); }
+});
+
+test("Herdr transport preserves paths, link records and arbitrary file bytes", async () => {
+  const { checkTransport, encodeText, decodeText, encodeBytes, utf8Text } = await import("../mods/artifact-preview/wire.js");
+  expect(checkTransport).not.toThrow();
+  for (const text of ["", "/project/deliverables/monthly-handoff.html", "D:\\résumé 100%\\図.pdf", "x".repeat(4095) + "💡", JSON.stringify({ title: "一\n'&" })]) {
+    const encoded = Buffer.from(text, "utf8").toString("base64");
+    expect(encodeText(text)).toBe(encoded);
+    expect(decodeText(encoded)).toBe(text);
+    expect(utf8Text(new Uint8Array(Buffer.from(text)))).toBe(text);
+  }
+  const raw = Uint8Array.from({ length: 8205 }, (_, i) => i % 256);
+  expect(encodeBytes(raw)).toBe(Buffer.from(raw).toString("base64"));
+  expect(() => decodeText("////")).toThrow();
+});
+
+test("binary staging preserves complete files and refuses bad lengths or unreserved names", async () => {
+  const { decodeCache } = await import("../mods/artifact-preview/windows.js");
+  const home = mkdtempSync(join(tmpdir(), "binary-cache-"));
+  const cache = join(home, "data", "artifact-preview");
+  mkdirSync(cache, { recursive: true, mode: 0o700 });
+  const from = join(cache, ".pending.1234567890");
+  const to = join(cache, "0123456789ab0123456789ab.png");
+  const raw = Buffer.alloc(4 * 1024 ** 2 + 1, 0x89);
+  raw[0] = 0;
+  raw[raw.length - 1] = 255;
+  writeFileSync(from, raw.toString("base64"), { mode: 0o600 });
+  const before = process.cwd();
+  try {
+    process.chdir(home);
+    expect(() => decodeCache(from, to, raw.length + 10)).toThrow();
+    expect(() => decodeCache(from, to, raw.length + 1)).toThrow();
+    expect(() => decodeCache(from, join(home, "outside"), raw.length)).toThrow();
+    expect(() => decodeCache(to, from, raw.length)).toThrow();
+    decodeCache(from, to, raw.length);
+    expect(readFileSync(from).equals(raw)).toBe(true);
+  } finally { process.chdir(before); }
 });

@@ -10,19 +10,25 @@ export const PROBE_TIP = {
   xai: "Check plan usage with Grok 2 or later. No prompt or open conversation needed.",
 };
 
-const PROGRAM = String.raw`
+export const PROGRAM = String.raw`
 import { closeSync, constants, statSync, realpathSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, delimiter } from "node:path";
+import { env } from "node:process";
+import { homedir } from "node:os";
 
-const [, id, dir] = Bun.argv;
+const [, id, supplied] = Bun.argv;
+const windows = process.platform === "win32";
+const state = env.XDG_STATE_HOME || (windows && env.LOCALAPPDATA) || join(homedir(), ".local", "state");
+const dir = supplied || join(state, "herdr-usage");
+const paths = (env.PATH || "").split(delimiter).filter(p => isAbsolute(p) && !/node_modules/i.test(p)).join(delimiter);
 const google = id === "google";
 const cli = google ? "agy" : "grok";
-const bin = Bun.which(cli);
+const bin = Bun.which(windows ? cli + ".exe" : cli, { PATH: paths });
 if (!bin) process.exit(4);
 try {
   for (const path of [bin, realpathSync(bin)]) {
     for (const st of [statSync(path), statSync(dirname(path))]) {
-      if ((st.mode & 0o022) || (st.uid !== 0 && st.uid !== process.getuid())) process.exit(4);
+      if (!windows && ((st.mode & 0o022) || (st.uid !== 0 && st.uid !== process.getuid()))) process.exit(4);
     }
   }
 } catch { process.exit(4); }
@@ -30,10 +36,16 @@ if (!isAbsolute(dir)) process.exit(7);
 
 function run(args, check) {
   const result = Bun.spawnSync([bin, ...args], {
-    stdin: "ignore", stdout: "pipe", stderr: check ? "pipe" : "ignore",
-    timeout: check ? 3000 : 10000, maxBuffer: 262144,
+    stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    timeout: check ? 3000 : google ? 10000 : 20000, maxBuffer: 262144,
   });
-  if (!result.success) process.exit(5);
+  if (!result.success) {
+    // Never echo provider diagnostics. Only a specific sign-in refusal warrants
+    // asking the user to log in. A cold background service can also time out.
+    if (result.signalCode || result.error?.code === "ETIMEDOUT") process.exit(10);
+    if (!google && !check && /\bnot signed in\b/i.test(result.stderr.toString())) process.exit(9);
+    process.exit(5);
+  }
   return result.stdout.toString() + (check ? result.stderr.toString() : "");
 }
 
@@ -74,8 +86,11 @@ function getQuota() {
       add(minutes, 100 - left * 100, bucket.reset_time);
     }
   } else {
-    if (data.status !== "ok" || data.partialFailure != null || data.period !== "weekly") process.exit(6);
-    add(10080, data.usedPercent, data.resetsAt);
+    if (data.status !== "ok" || data.partialFailure != null) process.exit(6);
+    // Grok 2.0.31 also supplies a measured allowance with a reset but no
+    // duration. A reset alone does not tell us when the period started.
+    if (data.period !== "weekly" && data.period !== null) process.exit(6);
+    add(data.period === "weekly" ? 10080 : null, data.usedPercent, data.resetsAt);
   }
   return { at, windows };
 }
@@ -83,6 +98,7 @@ function getQuota() {
 function previous(file) {
   let fd;
   try {
+    if (lstatSync(file).isSymbolicLink()) process.exit(7);
     fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > 65536) process.exit(7);
@@ -100,7 +116,7 @@ function previous(file) {
 function save(result) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const st = lstatSync(dir);
-  if (!st.isDirectory() || st.uid !== process.getuid() || (st.mode & 0o022)) process.exit(7);
+  if (!st.isDirectory() || (!windows && (st.uid !== process.getuid() || (st.mode & 0o022)))) process.exit(7);
   const file = join(dir, cli + ".json");
   if (previous(file) >= result.at) return;
   const tmp = join(dir, ".quota-" + crypto.randomUUID());
@@ -147,7 +163,7 @@ export PATH`;
 
 const probe = (id) => ({
   afresh: true,
-  timeout: 18_000,
+  timeout: id === "xai" ? 28_000 : 18_000,
   script: `${TOOL_PATH}
 bun --no-env-file -e '${PROGRAM.replace(/'/g, "'\\''")}' ${id} "\${XDG_STATE_HOME:-$HOME/.local/state}/herdr-usage" >/dev/null 2>&1`,
 });
@@ -163,8 +179,9 @@ export function quotaReading(provider, text, base) {
   if (!Object.keys(data).length) return base;
   const quota = data[provider];
   if (Object.keys(data).length !== 1 || !isObject(quota) || Object.keys(quota).length !== 2 || !Number.isSafeInteger(quota.at) || quota.at <= 0 || quota.at > 8.64e15) return bad();
-  const lengths = provider === "google" ? [300, WEEK] : [WEEK];
-  if (!Array.isArray(quota.windows) || quota.windows.length !== lengths.length) return bad();
+  if (!Array.isArray(quota.windows)) return bad();
+  const lengths = provider === "google" ? [300, WEEK] : [quota.windows[0]?.lengthMinutes === null ? null : WEEK];
+  if (quota.windows.length !== lengths.length) return bad();
   const windows = [];
   for (const length of lengths) {
     const w = quota.windows.find((v) => isObject(v) && v.lengthMinutes === length);

@@ -6,7 +6,9 @@ Choose which harness to use next. Compare Claude Code, Codex, Agy and Grok quota
 
 ## What you see
 
-**Use … first** names the harness with the most headroom. The percentage beside it is the remaining allowance in its main window. **Next** lists alternatives. A separate warning flags an allowance that could run out early. When the panel cannot establish spare capacity it explains why.
+**Use … first** names the current choice and shows its remaining allowance and reset time. An amber **Last pick** shows the age of the previous recommendation when readings expire or a check is under way. It cannot supply quota to the crew planner. A disabled or exhausted harness cannot appear as the last pick.
+
+A dot shows pace or a neutral status such as **Quota only**. An exclamation mark flags a problem. A red card shows an active limit or the last recorded cap before reset. Hover over the status to see why. Use the refresh button in the header to check every harness.
 
 Each bar shows the share **used**. Its tick shows the share of time elapsed. A bar well past its tick can be a warning even at a modest percentage. Hover for the source, reading age and reset details. The cards stack below 560 px. [See the 320 px sidebar](docked.png). Choose **Best first** to put the recommended harness at the top or **Best last** to put it at the bottom. Both update as readings change. In **Manual**, drag a card onto another to move it into that position. Your order survives a reload and switching between modes. The recommendation stays independent of the card order.
 
@@ -26,8 +28,8 @@ Use one computer where the provider tools are already signed in. The examples ca
 
 1. On the computer running the panel, check `hc machine ls`. If you already use `ssh workstation` and have not linked it yet, run `hc machine add workstation` and follow Herdr’s prompts. The panel never creates a connection or asks for a password.
 2. On the chosen computer, install the tools or quota writers for the providers you use. Check **Get real readings** below. The mod itself only needs installing on the computer showing Usage. For fallback, set up any local providers you want available too.
-3. In **Usage → Check on**, select the machine by name. Choose **Refresh** once. Look for its name and the age on each card. **Local** means the panel used this computer’s file. The selection survives a reload.
-4. Optionally turn on **Auto refresh**. It runs the supported checks first on the named machine while the panel is visible. If a provider cannot supply an update there, only that provider falls back to the current computer.
+3. In **Usage**, open the computer menu below the recommendation and select a machine. Choose **Refresh** once. Look for its name and the age on each card. **Local** means the panel used this computer’s file. The selection survives a reload.
+4. Optionally enable **Auto · 5 min** to check the named machine in the background. If a provider cannot supply an update there, only that provider falls back to the current computer.
 
 ![Choosing a computer for quota checks](source.png)
 
@@ -43,7 +45,7 @@ Use the same provider accounts on both computers. If a card stays on **Local**, 
 
 Copy `mods/usage-view/` into your Herdr home’s `mods/` folder. Choose **Provider usage & quota** in the palette or add `"content": {"mod":"usage-view"}` to a layout. The window opens at 640 × 580. The panel uses Herdr’s theme, provider icons, overlays, machine list and visibility state. It saves preferences and last local readings in mod storage and publishes an attention mark to the tab bar.
 
-`main.js` uses Herdr’s `exec` to run a fixed reader every 45 seconds while visible. A Windows desktop runs Bun locally. A linked Unix machine uses its own shell. `sources.js` reads from `$XDG_STATE_HOME/herdr-usage/` (normally `~/.local/state/herdr-usage/`). No account or writer is required to open the panel. Each computer resolves its own state folder. The panel saves the chosen machine name and preferences locally.
+`main.js` uses Herdr’s `exec` to run a fixed reader every 45 seconds while visible. A Windows desktop runs Bun locally. A linked Unix machine uses its own shell. `sources.js` reads from `$XDG_STATE_HOME/herdr-usage/` (normally `~/.local/state/herdr-usage/`). No account or writer is required to open the panel. Each computer resolves its own state folder. The panel saves the chosen machine name, preferences, last recommendation and its reading time locally. When a selected machine’s layout is unavailable, Usage asks the Herdr core to confirm that the link is connected. An amber **!** beside the computer means local fallback. Hover to see the reason.
 
 ### Windows
 
@@ -51,7 +53,7 @@ Make sure `bun.exe` and the provider CLIs you use are on the Windows PATH seen b
 
 - Quota files live in `%LOCALAPPDATA%\herdr-usage` unless you set `XDG_STATE_HOME`. Use `usage.json` for a custom writer. The other files are `claude.json`, `agy.json` and `grok.json`.
 - For **Plan crew**, put `models.json` in `%USERPROFILE%\.config\crewdesk` unless you set `XDG_CONFIG_HOME`. Use a private directory and regular files.
-- Select **Check on** and a linked computer if it holds your signed-in sessions. Missing results can fall back to native Windows providers. Choose **This computer** for local checks only.
+- Select a linked computer from the computer menu if it holds your signed-in sessions. Missing results can fall back to native Windows providers. Choose **This computer** for local checks only.
 - If a CLI reports that you need to sign in, complete its usual sign-in from a terminal on that computer. **Refresh** cannot sign in for you.
 
 ### Get real readings
@@ -63,13 +65,15 @@ Make sure `bun.exe` and the provider CLIs you use are on the Windows PATH seen b
 | Claude Code | Optional [status line](#use-claude-code-readings) or your own writer | Shows the latest snapshot. Only new readings advance its age |
 | Codex | Your own `usage.json` writer | Shows the latest snapshot. Refresh cannot create new figures |
 
-**Refresh** asks supported Agy and Grok CLIs for quota and rereads the selected snapshots. For Claude Code and Codex, the public build reads the files supplied by your writers. **Read now** checks one provider. Install Bun and sign in with the relevant CLI first. The commands may contact the provider or its local service. They run outside your project without a prompt. A missing CLI, unsupported response or failed request leaves the last good file untouched. The panel reports a short error without displaying CLI output.
+**Refresh** asks supported Agy and Grok CLIs for quota and rereads the selected snapshots. For Claude Code and Codex, the public build reads the files supplied by your writers. Install Bun and sign in with the relevant CLI first. The commands may contact the provider or its local service. They run outside your project without a prompt. A missing CLI, unsupported response or failed request leaves the last good file untouched. The panel reports a short error without displaying CLI output.
 
-**Auto refresh** starts off. Turn it on to check missing or ageing Agy and Grok readings on the selected computer while Usage is visible. The first file poll after five minutes checks again unless a newer reading has arrived. Automatic checks run at most once per provider every five minutes. Turn it off to go back to file reads only. No timer service is installed. The panel saves only the timestamp, window lengths, percentages and resets in `agy.json` and `grok.json` with owner-only access. No CLI output, account names or sign-in data go into those files.
+**Auto · 5 min** starts off. When enabled, Usage rechecks missing or ageing Agy and Grok readings every five minutes, even if another pane is active. Copies share a cooldown. Turning it off stops hidden checks. **Refresh** stays available, with a one-minute cooldown for provider calls. Hold Shift to retry immediately.
+
+The [Sheet example](../sheet-tabs-resources/examples/panels.json) starts the timer when the layout opens. Other layouts start Usage on first display. A standalone window needs to stay open. No system service is installed. The panel saves only the timestamp, window lengths, percentages and resets in `agy.json` and `grok.json` with owner-only access. No CLI output, account names or sign-in data go into those files.
 
 ### Try it
 
-This shell example uses Bun to write **sample figures** with reset times relative to now. It stops if the file already exists. Open Usage or wait for its next automatic file read. Leave **Auto refresh** off and avoid **Refresh** for an offline demo.
+This shell example uses Bun to write **sample figures** with reset times relative to now. It stops if the file already exists. Open Usage or wait for its next automatic file read. Leave **Auto · 5 min** off and avoid **Refresh** for an offline demo.
 
 ```sh
 bun --no-env-file -e '
@@ -129,6 +133,6 @@ Have your quota tool replace the file atomically when it obtains new figures. Ke
 ## Done when
 
 1. `herdr-app check` on the installed mod exits successfully. A fresh installation shows the setup hint and no invented figures.
-2. With no other quota files the sample produces four Demo cards. Claude shows 84% and prompts a warning. Resize across 560 px to check both layouts.
-3. Replace a reading with 100% and refresh. The warning names the active limit and the recommendation skips that harness. Once it resets, the row shows a dash.
+2. With no other quota files the sample produces four Demo cards. The heading identifies simulated readings. Resize across 560 px to check both layouts.
+3. Replace a reading with 100% and refresh. The card turns red and the recommendation skips that harness. Once it resets, the row shows a dash.
 4. Run `bun test` from the exported Usage folder to exercise the collector and quota calculations on synthetic data.

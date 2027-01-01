@@ -240,6 +240,15 @@
   ],
   "children": [
     {
+      "id": "usage-timer",
+      "type": "block",
+      "size": { "px": 0 },
+      "min": 0,
+      "max": 0,
+      "resizable": false,
+      "content": { "mod": "usage-view" }
+    },
+    {
       "id": "sidebar",
       "type": "column",
       "size": {
@@ -281,7 +290,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "sheet-tabs-resources",
                 "props": {
                   "part": "spaces"
                 }

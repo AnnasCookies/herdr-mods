@@ -39,10 +39,11 @@ test("the public controller needs separate consent for automatic checks and remo
   const cx = { notify() {}, spawn(fn: Function) { tasks.push(fn(cx)); }, timer: { every() {} } };
   const settle = async () => { while (tasks.length) await tasks.shift(); return calls.splice(0); };
   const noop = () => null;
+  let visible = true;
   mock.module("gpui-kit", () => ({ View: class {}, div: noop, svg: noop, image: noop }));
   mock.module("gpui-base", () => ({ v_flex: noop, h_flex: noop }));
   mock.module("herdr", () => ({
-    appHome: () => tmpdir(), checking: () => false, window: () => ({ visible: true }), props: () => ({ overlay: "demo" }),
+    appHome: () => tmpdir(), checking: () => false, hc: () => ({ code: 0, stdout: '{"machines":[]}' }), window: () => ({ visible }), props: () => ({ overlay: "demo" }),
     closeOverlay: noop, openOverlay: noop, focused: noop, layout: noop, panes: noop, settings: noop, theme: noop,
     shared: noop, setShared: noop, machines: () => [{ name: "other", layout: "ready" }, { name: "spare", layout: "unavailable" }],
     async exec(_command: string, [, script]: string[], options: { on: string | null }) {
@@ -59,9 +60,13 @@ test("the public controller needs separate consent for automatic checks and remo
     const panel = new Usage();
     panel.init({}, cx);
     expect(await settle()).toEqual(["read"]);
+    visible = false;
+    panel.poll(cx);
+    expect(await settle()).toEqual([]);
     panel.remember({ autoRefresh: true });
     panel.poll(cx);
     expect(await settle()).toEqual(["read", "Agy", "Grok", "read"]);
+    visible = true;
     panel.remember({ autoRefresh: false, estateFallback: true });
     panel.poll(cx);
     expect(await settle()).toEqual(["read", "read remote"]);

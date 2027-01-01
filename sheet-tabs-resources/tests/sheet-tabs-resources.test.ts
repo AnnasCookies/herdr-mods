@@ -7,6 +7,14 @@ function find(node: any, id: string): any {
   return node.id === id ? node : node.children?.map((child: any) => find(child, id)).find(Boolean);
 }
 
+test("the machine list and the background timer use their dedicated layout slots", () => {
+  expect(find(layout, "spaces").content).toEqual({ mod: "sheet-tabs-resources", props: { part: "spaces" } });
+  expect(find(layout, "agents").content.mod).toBe("sheet-side");
+  const timer = find(layout, "usage-timer");
+  expect(timer.size.px).toBe(0);
+  expect(timer.content).toEqual(find(layout, "usage").content);
+});
+
 test("every view has a block and a palette command", () => {
   const body = find(layout, "panel-body");
   expect(find(layout, "panel").hidden).toBe(true);

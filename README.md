@@ -11,7 +11,7 @@
 | [1 · Choose a harness](usage-view/RECIPE.md) | [2 · Plan the crew](crewdesk/README.md) |
 | --- | --- |
 | ![Usage recommends Codex and shows remaining quota and reset times](usage-view/preview.png) | ![A proposed implementer and two reviewers on separate providers](usage-view/planner.png) |
-| **Usage** puts the next harness first. Check Claude Code, Codex, Agy and Grok against the time left before their limits reset. | **Plan crew** compares the models you allow. Preview a solo task, a review or a panel. Copy the plan or start labelled terminals from the optional launcher. |
+| **Usage** puts the next harness first. It keeps the last pick with its age if readings expire. Check Claude Code, Codex, Agy and Grok against the time left before their limits reset. | **Plan crew** compares the models you allow. Preview a solo task, a review or a panel. Copy the plan or start labelled terminals from the optional launcher. |
 
 **3 · Follow the work.** Open [Agent map](agent-tree/RECIPE.md) to find a blocked agent, jump to its terminal or copy the tree as Mermaid. The launcher supplies the parent and crew labels. Existing agents appear too.
 
@@ -90,7 +90,7 @@ Open **Usage → Check on** and choose the trusted computer where you use your a
 
 [![The quota source menu in Usage with local and linked computers](usage-view/source.png)](usage-view/RECIPE.md#choose-a-quota-source)
 
-Choose **Refresh** to test the link. **Auto refresh** is optional. [Set up the linked computer and quota writers](usage-view/RECIPE.md#choose-a-quota-source) for Claude Code, Codex, Agy and Grok. The crew planner uses the selected quota source. Your models and agent terminals stay local.
+Choose **Refresh** in the header to check all harnesses. **Auto · 5 min** keeps readings current even when the pane is hidden. It starts off. [Set up the linked computer and quota writers](usage-view/RECIPE.md#choose-a-quota-source) for Claude Code, Codex, Agy and Grok. The crew planner uses the selected quota source. Your models and agent terminals stay local.
 
 ## Put panels beside your terminals
 
@@ -110,9 +110,10 @@ Each example has its own layout name. Switch back to your usual layout at any ti
 | Agent tree | Herdr’s agent and terminal lists, including titles, labels and folder names. Uses pane focus, peek and optional clipboard copy | Folds, filters and map view settings |
 | Resources | Runs shell process and system tools locally and on connected machines while shown. Windows readings are read-only. On Linux and macOS it can signal an eligible process after confirmation | Sorting, filters and summary preferences |
 | Preview | Reads files on the selected machine, runs renderers, can send feedback to a selected terminal and can open files externally. HTML runs scripts. Web assets start blocked. The board starts disabled. Pasting uses a local clipboard helper. Only the optional browser editor starts a temporary loopback service. Only a confirmed send shares editor feedback | Preview cache, paths, drafts, comments, review history and explicitly saved annotations |
-| Usage | Reads quota snapshots with Bun on Windows or a shell on Unix. Choosing a linked computer permits snapshot reads and enabled checks there. Manual refresh and optional automatic checks use signed-in Agy and Grok CLIs, which can contact their providers. Plan crew reads your local model list and checks for installed commands. Copying uses the clipboard | Normalised quota snapshots, local readings, preferences and attention marks. Optional Claude status line saves quota fields only |
+| Usage | Reads quota snapshots with Bun on Windows or a shell on Unix. Choosing a linked computer permits snapshot reads and enabled checks there. Refresh and optional five-minute background checks use signed-in Agy and Grok CLIs, which can contact their providers. Plan crew reads your local model list and checks for installed commands. Copying uses the clipboard | Normalised quota snapshots, the last pick and its time, preferences and attention marks. Optional Claude status line saves quota fields only |
 | Crew launcher | Reads a local model list and quota files. `--check-on` uses Herdr core to read snapshots on a named computer. Only `--launch` opens agents in the current folder. Each agent inherits its own permissions and may contact its provider | Herdr terminals, model IDs, crew labels and the usual state of each harness |
 | Session recovery | Reads Herdr terminal metadata. Offers pane focus, peek and copying a fixed picker command. No automatic resume | A confirmed list of addresses, agent kinds and creation times in Herdr shared state |
+| Sheet layout’s Spaces list | Reads linked machine status and Git metadata for space folders. Can reconnect a rebuilt machine when you choose **Connect** | Machine folds, reconnect state and space colours |
 | Both tab bars | Use Herdr’s tab, window and layout commands. Opening a panel also gives that panel the access above | Per-space panel choices and, for sheet tabs, sidebar settings |
 
 **Keep private files private.** Only open trusted HTML. Page scripts run during rendering and local pages can reference nearby files. Check the destination, comments and pasted images before sending. A saved copy can contain the original document and your annotations. Keep quota and model files outside your checkout.

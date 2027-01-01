@@ -15,7 +15,7 @@ const programmes = new Map([
   ["omp", ["OMP", "omp --resume"]],
   ["gemini", ["Gemini", "gemini --list-sessions"]],
   ["grok", ["Grok", "grok sessions list"]],
-  ["agy", ["Antigravity", null]],
+  ["agy", ["Agy (Antigravity)", "agy conversations list"]],
   ["other", ["Agent", null]],
 ]);
 
@@ -37,17 +37,35 @@ export function readSnapshot(value) {
   return { version: 1, at: value.at, rows };
 }
 
-function agentOf(term) {
-  const report = term.report?.app ?? term.app;
-  const key = report || term.program?.key;
-  const kind = key === "claude-code" ? "claude" : key;
-  if (term.program?.shell || (!report && !term.program?.agent && !STATES.has(term.status))) return null;
-  return programmes.has(kind) ? kind : "other";
+const agy = /^(?:agy|antigravity(?:-cli)?)(?:\.exe)?$/i;
+const shell = /^(?:pwsh|powershell|cmd|bash|sh|zsh|fish)(?:\.exe)?$/i;
+
+// Herdr can retain the launching shell as the program while Agy owns the
+// foreground and reports "antigravity". Only use live identity fields, never
+// titles, prompts or command arguments. A returned shell ends the match.
+export function liveHarness(term) {
+  const program = term?.program;
+  const status = term?.status;
+  const report = term?.report?.app || term?.app || status?.app;
+  const fg = term?.foreground?.name ?? term?.foreground;
+  const exe = typeof fg === "string" ? fg.split(/[\\/]/).pop() : "";
+  if (agy.test(exe)) return "agy";
+  if (typeof report === "string" && agy.test(report)) {
+    return shell.test(exe) || status === "shell" ? "" : "agy";
+  }
+  if (program?.shell) return "";
+  const key = report || program?.key || program?.name;
+  if (typeof key === "string" && agy.test(key)) return shell.test(exe) ? "" : "agy";
+  if (!report && !program?.agent && !STATES.has(status?.state ?? status)) return "";
+  const raw = typeof key === "string" ? key.toLowerCase() : "";
+  return raw === "claude-code" ? "claude" : raw || "agent";
 }
 
 function classify(term) {
-  const kind = agentOf(term);
-  const status = term.status === "error" ? "blocked" : term.status;
+  const harness = liveHarness(term);
+  const kind = !harness ? null : programmes.has(harness) ? harness : "other";
+  const state = term.status?.state ?? term.status;
+  const status = state === "error" ? "blocked" : state;
   return {
     address: term.address, kind, born: timestamp(term.created_ms) ? term.created_ms : null,
     status: STATES.has(status) ? status : null, keep: typeof term.keep === "boolean" ? term.keep : null,
@@ -61,6 +79,13 @@ export function snapshot(live, now) {
 
 export function compare(terminals, machines, saved = null) {
   const ready = new Set(machines.filter((m) => m.layout === "ready").map((m) => m.name));
+  // A live local terminal can arrive before the local layout is listed.
+  // Never infer a linked machine's availability, or override an explicit
+  // loading/offline state with cached terminal data.
+  if (!machines.some((m) => m.name === null) && terminals.some((t) =>
+    valid(t?.address) && !t.address.includes("/") && (t.state === "live" || t.state === "running"))) {
+    ready.add(null);
+  }
   const connected = (address) => ready.has(address.includes("/") ? address.split("/")[0] : null);
   const current = new Map();
   for (const term of terminals) {

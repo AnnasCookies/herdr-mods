@@ -68,7 +68,10 @@ terminal may have been closed deliberately. The snapshot does not back up conver
 change keep settings, resume work or answer prompts.
 
 The panel recognises Claude Code, Codex, Pi, OMP, Gemini, Grok and Antigravity. Other
-agents appear as **Agent**. Antigravity and unrecognised agents have no copy action.
+agents appear as **Agent**. Agy appears as **Agy (Antigravity)** even when launched
+inside PowerShell. When a saved Agy terminal is missing, **Copy command** gives you
+`agy conversations list` to find the conversation yourself. It never resumes a
+conversation automatically. Unrecognised agents have no copy action.
 A shell or other ordinary program is excluded from the saved list. Each group displays up
 to 400 entries. Saving is unavailable while there are no live agents or more than 400.
 

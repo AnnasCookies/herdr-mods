@@ -19,6 +19,13 @@ Opening a file replaces the list with a back button, title, path, size and viewe
 - **Follow** starts off. When enabled, it opens newly recorded links matched to the terminal or folder unless you have a comment or edit open. A notice lets you open other arrivals.
 - HTML opens as a screenshot at 1280 px. Switch to 900 px to check a narrower page. Use **Open in browser** on a local page for interaction. **Load web assets** allows network requests for the current page.
 
+### Zoom and scroll
+
+- Hold **Ctrl** (or **⌘** on macOS) and turn the wheel over a picture, HTML snapshot or PDF. The page zooms around the pointer. Trackpad pinch works where Herdr reports it. Use **−** and **+** for steps, or click the percentage for **100%**.
+- Scroll normally to move vertically. Hold **Shift** to move sideways or drag the scrollbars. **Fit** shows the whole picture and **Width** fills the panel. For sharper PDF details, **Large** and **Max** request a higher resolution.
+- The native annotation canvas has the same zoom gestures. Switching between Preview and Annotate keeps the area you were inspecting in view. Pins stay attached to their original points.
+- On Markdown, HTML text and read-only source, the buttons change the text size. Zoom affects only the current view. It never edits the file.
+
 ### Large HTML reports
 
 Select **HTML · 128 MiB** in Preview to change the maximum for this computer. Pick a preset or enter a whole number from 1 to 512 MiB and choose **Apply**. If the report exceeds your limit, **Raise to …** saves the smallest whole MiB that fits and retries. The setting only applies to HTML in Preview. A terminal can have its own source limit.

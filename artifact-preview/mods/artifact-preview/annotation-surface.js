@@ -12,6 +12,7 @@ import {
   pagePoint,
   panTo,
   visibleMark,
+  wheelZoom,
 } from "./annotation-geometry.js";
 
 function stroke(mark, box, weight) {
@@ -244,6 +245,8 @@ export function nativeSurface(view, t, n) {
     .on_scroll_wheel((event, next) => {
       if (n.drag || n.busy) return;
       next.stop_propagation();
+      const factor = wheelZoom(event);
+      if (factor !== null) return n.scale(factor, next, pagePoint(event, true));
       const scale = settings().zoom || 1;
       const sideways = event.modifiers?.shift && !event.delta.x;
       pan(
@@ -251,6 +254,11 @@ export function nativeSurface(view, t, n) {
         n.pan.y - (sideways ? 0 : event.delta.y / scale),
         next,
       );
+    })
+    .on_pinch((event, next) => {
+      if (n.drag || n.busy) return;
+      next.stop_propagation();
+      n.scale(1 + event.delta, next, pagePoint(event, true));
     })
     .child(stage);
 }

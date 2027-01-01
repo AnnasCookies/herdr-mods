@@ -95,7 +95,7 @@ export default class Preview extends View {
     this.tab = FIRST_TAB;         // "links" | "recent" | "browse" | "board"
     this.feedbackOpen = false;
     this.htmlMode = "visual";    // HTML: visual | text | source
-    this.imageZoom = "fit";      // fit | actual
+    this.viewport = null;
     this.pdfPage = 1;
     this.pdfZoom = "fit";        // fit | large | max. Lives on this view, not in shared state.
     this.htmlWidth = DEFAULT_HTML_WIDTH;
@@ -238,7 +238,8 @@ export default class Preview extends View {
     this.current = normalised;
     this.view = "file";
     this.htmlMode = "visual";
-    this.imageZoom = "fit";
+    const kind = kindOf(normalised.path);
+    this.viewport = { width: this.bodyWidth, height: this.bodyHeight, zoom: kind === "html" || kind === "pdf" ? "width" : "fit", pan: null };
     this.pushAsk = null;
     this.askSeq = (this.askSeq ?? 0) + 1;
     if (this.fresh?.link.target === (normalised.url ?? normalised.path)) this.fresh = null;
@@ -258,7 +259,6 @@ export default class Preview extends View {
     this.clearConfirmUntil = 0;
     this.closeComposerState();
     this.releaseEditors();
-    const kind = kindOf(normalised.path);
     this.shown = { kind, loading: true };
     if (publish) {
       const at = Date.now();
@@ -762,7 +762,14 @@ export default class Preview extends View {
   }
 
   setZoom(id, cx) {
-    if (this.pdfZoom === id) return;
+    this.viewport.drag = null;
+    if (id === "page") {
+      this.viewport.zoom = "fit";
+      cx.notify();
+      return;
+    }
+    this.viewport.zoom = id === "fit" ? "width" : "actual";
+    if (this.pdfZoom === id) { cx.notify(); return; }
     this.pdfZoom = id;
     this.shown = { ...this.shown, image: undefined, loadingPage: true, error: undefined };
     this.queuePdf(cx);

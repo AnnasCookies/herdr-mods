@@ -46,8 +46,43 @@ export function pagePan(box, previous, mark) {
   return panTo(
     box,
     ((x - old.maxX / 2) * box.w) / old.w + box.maxX / 2,
-    ((y - old.maxY / 2) * box.h) / old.h + box.maxY / 2,
+    // Initial measurement and toolbar wrapping must not hide the top of a long report.
+    y === 0 ? 0 : ((y - old.maxY / 2) * box.h) / old.h + box.maxY / 2,
   );
+}
+
+// One wheel notch is a small, reversible step. Trackpads report fractional
+// movements in pixels. Bound a large burst so the page stays controllable.
+export function wheelZoom(event) {
+  if (!event.modifiers?.control && !event.modifiers?.platform) return null;
+  const lines = event.delta_lines?.y;
+  const steps = lines ? clamp(lines, -1, 1) : (event.delta?.y || 0) / 60;
+  return Number.isFinite(steps) ? Math.pow(1.15, clamp(steps, -2, 2)) : 1;
+}
+
+// Scale the existing bitmap without re-reading the file. The anchor is a
+// fraction of the viewport, independent of Herdr's own window zoom. Buttons
+// use the centre. Centred margins and scroll offsets both change with scale.
+export function zoomPage(view, natural, factor, anchor = null) {
+  if (!(factor > 0) || !Number.isFinite(factor) || factor === 1) return false;
+  const { width, height, pan } = view;
+  const old = pageBox(natural, width, height, view.zoom);
+  if (!old) return false;
+  const scale = old.w / natural.width;
+  const zoom = clamp(scale * factor, Math.min(0.025, scale), Math.max(6, scale));
+  if (zoom === scale) return false;
+  const box = pageBox(natural, width, height, zoom);
+  if (!box) return false;
+  const at = pagePan(old, pan);
+  const x = (anchor?.x ?? 0.5) * width;
+  const y = (anchor?.y ?? 0.5) * height;
+  const next = panTo(box,
+    box.left + (x - old.left + at.x) * box.w / old.w - x,
+    box.top + (y - old.top + at.y) * box.h / old.h - y,
+  );
+  view.zoom = zoom;
+  view.pan = { ...pan, ...next, box };
+  return true;
 }
 
 export function pagePoint(event, held = false) {

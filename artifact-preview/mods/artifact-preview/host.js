@@ -1,14 +1,14 @@
 // What the view and its feeds share with the machines: running a script on one, the terminal in
 // front, and the names of things.
 import { agents, appHome, exec, focused, panes, shared, spaces, terminals, window } from "herdr";
-import { Buffer } from "buffer";
+import { encodeText } from "./wire.js";
 import { createHash } from "crypto";
 import { boardBase, boardList, isBoardUrl, nameOf, harnessOf } from "./links.js";
 import { cacheSafe } from "./board.js";
 
 export const NAME = "artifact-preview";
 export const CACHE = `data/${NAME}`;
-export const enc = (value) => Buffer.from(String(value), "utf8").toString("base64");
+export const enc = encodeText;
 export const sha1 = (s) => String(createHash("sha1").update(s).digest("hex"));
 /** `fs/promises` here has no rename. Both paths are ones this view created. */
 export const PROMOTE_SCRIPT = `a=$(printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D); b=$(printf %s "$2" | base64 -d 2>/dev/null || printf %s "$2" | base64 -D); [ ! -L "$a" ] && [ -f "$a" ] && [ ! -L "$b" ] && [ ! -d "$b" ] && chmod 600 "$a" && mv "$a" "$b"`;

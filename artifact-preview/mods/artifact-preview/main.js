@@ -10,6 +10,7 @@ import {
 } from "herdr";
 import { exists, readFile, unlink, writeFile } from "fs/promises";
 import { Buffer } from "buffer";
+import { checkTransport, encodeBytes, utf8Text } from "./wire.js";
 import { FIRST_TAB } from "./config.js";
 import {
   MAX_IMAGE_BYTES, MAX_TEXT_BYTES, MAX_PDF_BYTES, INLINE_HTML_BYTES, DEFAULT_HTML_MIB, htmlLimit, decodedLinkPath, CACHE_KEEP, kindOf, languageOf, LISTED, LIST_SCRIPT, parseList, fmtSize, cacheName,
@@ -54,8 +55,11 @@ async function cacheCopy(subdir, path, bytes) {
   const temp = await secureCache(subdir, true);
   let moved = false;
   try {
-    await writeFile(temp, bytes);
-    const result = await runSh(PROMOTE_SCRIPT, [enc(temp), enc(path)], null, 10000, "promote");
+    // Windows Herdr can also lose bytes when bridging a typed array into
+    // a native call. Pass text to disk and verify its decoded size in Bun.
+    const windows = window()?.platform === "windows";
+    await writeFile(temp, windows ? encodeBytes(bytes) : bytes);
+    const result = await runSh(PROMOTE_SCRIPT, [enc(temp), enc(path), String(bytes.length)], null, 10000, windows ? "promote-binary" : "promote");
     if (result.code !== 0) throw new Error("Could not save the preview copy.");
     moved = true;
   } finally {
@@ -137,7 +141,7 @@ export default class Preview extends View {
     this.pdfGen = 0;
     this.viewId = sha1(`${Date.now()}:${Math.random()}`).slice(0, 12);
     this.browseResolved = null;
-    if (checking()) return;
+    if (checking()) return checkTransport();
     cx.timer.every(TICK_MS, (cx) => this.tick(cx));
     this.tick(cx);
     // A newly created copy (pop-out window or link fallback) immediately opens the current file.
@@ -317,7 +321,7 @@ export default class Preview extends View {
   async fetchBytes(path, on, revision, seq) {
     const size = revision.size;
     const parts = chunkPlan(size, CHUNK_BYTES);
-    const chunks = [];
+    const total = new Uint8Array(size);
     for (const part of parts) {
       if (seq !== this.seq) return null;
       const r = await runSh(FETCH_CHUNK_SCRIPT, [enc(path), String(part.offset), String(part.length)], on, 60000, "chunk");
@@ -328,10 +332,8 @@ export default class Preview extends View {
       if (!acceptChunk(buf.length, part.length)) {
         throw new Error("The file changed while it was being read. Reload.");
       }
-      chunks.push(buf);
+      total.set(buf, part.offset);
     }
-    const total = chunks.length ? Buffer.concat(chunks) : Buffer.alloc(0);
-    if (total.length !== size) throw new Error("The file changed while it was being read. Reload.");
     const again = await this.statFile(path, on);
     const gate = afterFetch(revision, again, seq, this.seq);
     if (gate === "drop") return null;
@@ -393,7 +395,7 @@ export default class Preview extends View {
       if (visualOnly) {
         const bytes = await this.fetchBytes(path, on, { mtime, size, inode, rev }, seq);
         if (!bytes) return { kind, dropped: true };
-        text = bytes.toString("utf8");
+        text = utf8Text(bytes);
       } else {
         text = await readTextFile(path, { on });
         if (text === null) throw new Error(`Can't read ${path}`);

@@ -1,6 +1,6 @@
 // Bun helper for local Windows Preview jobs. The operation is chosen by the mod.
 // Never put a user path in a command string, or load a project's configuration.
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { createHash } from "node:crypto";
@@ -296,6 +296,31 @@ function transfer([stage, machine, script, encodedId, counter]) {
   return normal(destination);
 }
 
+// Convert only a private, reserved cache file. The final name stays
+// untouched until every byte has been decoded and written successfully.
+export function decodeCache(from, to, length) {
+  const root = join(process.cwd(), "data", "artifact-preview");
+  const dir = dirname(from);
+  if ((dir !== root && dir !== join(root, "pdf")) || dirname(to) !== dir ||
+      !/^\.pending\.[a-z0-9]{10}$/i.test(basename(from)) || !/^[a-f0-9]{24}\.[a-z0-9]+$/.test(basename(to)) ||
+      !Number.isSafeInteger(length) || length < 1 || length > 25 * MiB ||
+      !lstatSync(dir).isDirectory() || !lstatSync(from).isFile()) fail(2);
+  const fd = openSync(from, "r+");
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.nlink !== 1 || info.size !== 4 * Math.ceil(length / 3)) fail(3);
+    const bytes = Buffer.from(readFileSync(fd, "ascii"), "base64");
+    if (bytes.length !== length) fail(3);
+    for (let offset = 0; offset < length;) {
+      const n = writeSync(fd, bytes, offset, length - offset, offset);
+      if (!n) fail(3);
+      offset += n;
+    }
+    ftruncateSync(fd, length);
+    if (fstatSync(fd).size !== length) fail(3);
+  } finally { closeSync(fd); }
+}
+
 function run(op, args) {
   const [first, second, third, fourth, fifth] = args;
   const path = () => local(decode(first));
@@ -330,9 +355,11 @@ function run(op, args) {
       writeFileSync(local(decode(second)), bytes, {flag:"wx"});
       return "";
     }
+    case "promote-binary":
     case "promote": {
       const from = path(), to = local(decode(second));
       if (dirname(from) !== dirname(to) || !lstatSync(from).isFile() || (existsSync(to) && !lstatSync(to).isFile())) fail(3);
+      if (op === "promote-binary") decodeCache(from, to, Number(third));
       renameSync(from, to); return "";
     }
     case "prune": {

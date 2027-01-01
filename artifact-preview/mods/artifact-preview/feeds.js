@@ -2,7 +2,7 @@
 // Methods of the Preview view, mixed in by main.js; its state is set up in initFeeds().
 import { appHome, checking, exec, notify, setShared, shared, spaces, window } from "herdr";
 import { unlink } from "fs/promises";
-import { Buffer } from "buffer";
+import { decodeText } from "./wire.js";
 import { CACHE_KEEP, LISTED, kindOf, fmtSize } from "./artifacts.js";
 import { fileKey, normaliseStore } from "./review.js";
 import { PROJECT_SCRIPT, PUSH_SCRIPT } from "./scripts.js";
@@ -24,7 +24,6 @@ const CHECK_MS = 15000;
 const BOARD_MS = 30000;
 const PUSH_CLAIM_MS = 120000;
 const SKIPPED_KEEP = 20;
-const decodeLine = (line) => Buffer.from(line, "base64").toString("utf8");
 
 export const feeds = {
   /** What the link records, the board and pushes are up to. Kept apart so a test can set it up alone. */
@@ -114,7 +113,7 @@ export const feeds = {
       try {
         const r = await runSh(LINK_RECORDS_SCRIPT, [feed.sig], machine, 15000, "links");
         if (r.code !== 0) throw new Error(r.code === 3 ? "The links folder can't be read" : clean(r.stderr, 160) || `exit ${r.code}`);
-        const found = parseRecords(r.stdout, decodeLine, boards());
+        const found = parseRecords(r.stdout, decodeText, boards());
         if (!found) throw new Error("The links folder gave an unreadable answer");
         changed = Boolean(feed.error) || !feed.read || !found.same;
         if (!found.same) Object.assign(feed, { sig: found.sig, records: found.records, home: found.home ?? null });

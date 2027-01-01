@@ -46,7 +46,7 @@ test("without a board, list, fetch and push stop before running any program", as
   // Run the real feed methods with a private stand-in for Herdr. Shared state imitates an
   // earlier installation that had both a board and automatic uploads switched on.
   const folder = mkdtempSync(join(tmpdir(), "preview-offline-"));
-  for (const file of ["feeds", "host", "config", "artifacts", "review", "scripts", "links", "board"]) {
+  for (const file of ["feeds", "host", "wire", "config", "artifacts", "review", "scripts", "links", "board"]) {
     const source = readFileSync(join(mod, file + ".js"), "utf8");
     writeFileSync(join(folder, file + ".js"), source.replace('from "herdr"', 'from "./herdr.js"'));
   }
@@ -211,4 +211,41 @@ test("interactive report chunks stay private, ordered and bounded without a real
     expect(readFileSync(part, "utf8")).toBe(REPORT_HEADER + "demopage");
     expect(REPORT_HEADER).toContain("Content-Security-Policy");
   } finally { process.chdir(original); }
+});
+
+test("Herdr transport preserves paths, link records and arbitrary file bytes", async () => {
+  const { checkTransport, encodeText, decodeText, encodeBytes, utf8Text } = await import("../mods/artifact-preview/wire.js");
+  expect(checkTransport).not.toThrow();
+  for (const text of ["", "/project/deliverables/monthly-handoff.html", "D:\\résumé 100%\\図.pdf", "x".repeat(4095) + "💡", JSON.stringify({ title: "一\n'&" })]) {
+    const encoded = Buffer.from(text, "utf8").toString("base64");
+    expect(encodeText(text)).toBe(encoded);
+    expect(decodeText(encoded)).toBe(text);
+    expect(utf8Text(new Uint8Array(Buffer.from(text)))).toBe(text);
+  }
+  const raw = Uint8Array.from({ length: 8205 }, (_, i) => i % 256);
+  expect(encodeBytes(raw)).toBe(Buffer.from(raw).toString("base64"));
+  expect(() => decodeText("////")).toThrow();
+});
+
+test("binary staging preserves complete files and refuses bad lengths or unreserved names", async () => {
+  const { decodeCache } = await import("../mods/artifact-preview/windows.js");
+  const home = mkdtempSync(join(tmpdir(), "binary-cache-"));
+  const cache = join(home, "data", "artifact-preview");
+  mkdirSync(cache, { recursive: true, mode: 0o700 });
+  const from = join(cache, ".pending.1234567890");
+  const to = join(cache, "0123456789ab0123456789ab.png");
+  const raw = Buffer.alloc(4 * 1024 ** 2 + 1, 0x89);
+  raw[0] = 0;
+  raw[raw.length - 1] = 255;
+  writeFileSync(from, raw.toString("base64"), { mode: 0o600 });
+  const before = process.cwd();
+  try {
+    process.chdir(home);
+    expect(() => decodeCache(from, to, raw.length + 10)).toThrow();
+    expect(() => decodeCache(from, to, raw.length + 1)).toThrow();
+    expect(() => decodeCache(from, join(home, "outside"), raw.length)).toThrow();
+    expect(() => decodeCache(to, from, raw.length)).toThrow();
+    decodeCache(from, to, raw.length);
+    expect(readFileSync(from).equals(raw)).toBe(true);
+  } finally { process.chdir(before); }
 });

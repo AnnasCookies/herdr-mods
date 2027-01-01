@@ -47,10 +47,9 @@ export function scopeHeading(scope, machine, shared = false) {
  * on the machine it says how links get here, and shows the recent files under it instead.
  */
 export function renderLinks(t, {
-  rows, scope, shared, machine, home, error, reading, windows, now, cursor, scroll, auto, recent, onOpen, onAuto, onRetry,
+  rows, scope, shared, machine, home, error, reading, now, cursor, scroll, auto, recent, onOpen, onAuto, onRetry,
 }) {
   const body = list("pv-links", scroll);
-  if (windows && !machine) return body.child(quiet(t, "Links can't be read on Windows yet. Recent and Browse work for other machines."));
   const problem = error ? notice(t, "pv-links-error", error, t.blocked, iconButton(t, "pv-links-retry", `${ICON}/i-refresh.svg`, "Try again", onRetry)) : null;
   if (!rows.length) {
     if (reading) return body.child(quiet(t, "Reading links…"));

@@ -331,6 +331,43 @@ export function mergeSnapshots(entries, nowMs, policy = DEFAULT_POLICY) {
   return merged;
 }
 
+/** A preferred machine is authoritative per provider, even if a local file
+ * has a later timestamp. Never replace a live cap with a more optimistic
+ * answer or treat an untimed allowance as proof of capacity. */
+export function selectSource(entries, preferred, nowMs, policy = DEFAULT_POLICY) {
+  if (!preferred) return mergeSnapshots(entries, nowMs, policy);
+  const own = entries.find((entry) => entry.machine === null);
+  const remote = entries.find((entry) => entry.machine === preferred);
+  const selected = {};
+  for (const id of PROVIDERS) {
+    const here = own?.readings[id] ?? reading(id, "none", { reason: "no-source" });
+    const there = remote?.readings[id];
+    const local = { machine: null, reading: here };
+    if (!there) { selected[id] = local; continue; }
+    const away = { machine: preferred, reading: there };
+    const usable = (r) => !r.failed && !isDemo(r) && (worth(r, nowMs, policy) === 3 ||
+      (!ageOf(r, nowMs, policy).stale && r.readAtMs > 0 && r.windows.some((w) =>
+        !w.scoped && !w.dropped && w.lengthMinutes === null && w.resetsAtMs > nowMs)));
+    const capped = (r) => !isDemo(r) && providerSlack(r.windows, { nowMs, exhaustedAt: policy.exhaustedAt }).exhausted;
+    const ready = !remote.failed?.includes(id) && usable(there);
+    // Keep the last useful figures for display when neither side can confirm them.
+    if (capped(there)) selected[id] = away;
+    else if (capped(here)) selected[id] = local;
+    else if (ready) selected[id] = away;
+    else if (usable(here) || remote.failed?.includes(id)) selected[id] = local;
+    else selected[id] = worth(there, nowMs, policy) > worth(here, nowMs, policy) ? away : local;
+
+    // The crew's stricter reserve and model-specific caps must survive a change of source.
+    const other = selected[id] === away ? here : there;
+    if (!isDemo(other) && (other.windows.length || other.otherLimits?.length)) {
+      const current = selected[id].reading;
+      const limits = other.windows.filter((w) => !w.dropped).map(({ usedPct, resetsAtMs, scoped }) => ({ usedPct, resetsAtMs, scoped }));
+      selected[id].reading = { ...current, otherLimits: [...(current.otherLimits ?? []), ...limits, ...(other.otherLimits ?? [])] };
+    }
+  }
+  return selected;
+}
+
 /** How many computers one click asks for one provider. */
 const MAX_ASKED = 3;
 
@@ -352,7 +389,7 @@ export function askOrder(entries, id, nowMs) {
 }
 
 /** Providers whose sign-in only their own program renews, so a computer it isn't used on stops answering. */
-const RENEWED_BY = { anthropic: "Claude Code", xai: "Grok" };
+const RENEWED_BY = { anthropic: "Claude Code" };
 
 /**
  * Why asking gave nothing, in words. `failures`: `[{ machine, why }]` in the order asked, `why` null when
@@ -361,6 +398,9 @@ const RENEWED_BY = { anthropic: "Claude Code", xai: "Grok" };
  */
 export function askedInVain(id, failures) {
   if (failures.length === 1 && failures[0].why) return failures[0].why;
+  if (id === "xai" && failures.some((f) => f.why)) {
+    return failures.map((f) => (f.machine ?? "Local") + " · " + (f.why || "No fresh quota")).join("\n");
+  }
   const names = failures.map((f) => f.machine ?? "this computer");
   const from = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0];
   const program = RENEWED_BY[id];
@@ -399,7 +439,7 @@ export function rankProviders(views) {
  * warn about a limit, but neither establishes that a harness has room now. Keep the selector's
  * pace maths and tie breaks intact, and filter before grouping near ties.
  */
-export function recommendation(views, nowMs, { local = EMPTY_LOCAL, policy = DEFAULT_POLICY, demo = false } = {}) {
+export function rankedCapacity(views, nowMs, { local = EMPTY_LOCAL, policy = DEFAULT_POLICY, demo = false } = {}) {
   const paused = local.off || local.problem || (policy.problem && policy.problem !== "no-source");
   const ranked = paused ? [] : rankProviders(views.filter((v) => {
     if (isDemo(v) !== demo) return false;
@@ -409,8 +449,42 @@ export function recommendation(views, nowMs, { local = EMPTY_LOCAL, policy = DEF
     const w = primaryWindow(v);
     return w && !w.rolled && w.lengthMinutes > 0 && w.resetsAtMs > nowMs;
   }));
-  const first = ranked[0] ?? null;
-  return { first, ranked };
+  // Keep a verified but strained provider behind healthier options for crew
+  // planning. The picker still enforces its own configurable hard reserve.
+  return ranked.sort((a, b) => Number(underPressure(a)) - Number(underPressure(b)));
+}
+
+// A short window can be limiting even when the weekly budget looks healthy.
+// Use the pace band even early in a window, before we can forecast a run-out time.
+export function underPressure(view) {
+  return view.windows.some((w) => !w.scoped && !w.rolled && (
+    w.usedPct >= 90 || w.runOutAtMs != null ||
+    (Number.isFinite(w.elapsedPct) && w.usedPct - w.elapsedPct >= PACE_BAND * 100)
+  ));
+}
+
+export function recommendation(views, nowMs, options) {
+  const ranked = rankedCapacity(views, nowMs, options).filter((v) => !underPressure(v));
+  return { first: ranked[0] ?? null, ranked };
+}
+
+// Manual order is independent of quota rank. Stored lists can come from an
+// older installation, so discard unknown IDs and restore any missing cards.
+export function displayOrder(views, ranked, mode, saved) {
+  const byId = new Map(views.map((v) => [v.provider, v]));
+  const first = mode === "manual" ? (Array.isArray(saved) ? saved : []) : ranked.map((v) => v.provider);
+  const order = [...new Set([...first, ...byId.keys()])].filter((id) => byId.has(id));
+  return (mode === "last" ? order.reverse() : order).map((id) => byId.get(id));
+}
+
+export function moveCard(order, from, to) {
+  const next = [...order];
+  const start = next.indexOf(from), end = next.indexOf(to);
+  if (start >= 0 && end >= 0 && start !== end) {
+    next.splice(start, 1);
+    next.splice(end, 0, from);
+  }
+  return next;
 }
 
 // ── The answer ──────────────────────────────────────────────────────────────────────────────────
@@ -463,9 +537,10 @@ export function summary(views, nowMs, clock = {}) {
   const told = [worst, ...others].filter((l) => l?.old).map((l) => l.view);
   const absent = views.filter((v) => !v.disabled && !current(v));
   const missing = absent.filter((v) => !told.includes(v)).map((v) => v.displayName);
-  // With one provider to rank there is no choice to hint at.
-  const { ranked } = recommendation(views, nowMs);
-  const room = ranked.length > 1 ? ranked[0] : null;
+  // A healthy alternative is useful even when the other current reading is
+  // under pressure. Never direct the user towards a strained provider.
+  const available = rankedCapacity(views, nowMs);
+  const room = available.length > 1 && !underPressure(available[0]) ? available[0] : null;
   const roomWindow = room ? primaryWindow(room) : null;
   const tail = {
     missing: missing.length ? `No current reading for ${missing.join(", ")}` : null,

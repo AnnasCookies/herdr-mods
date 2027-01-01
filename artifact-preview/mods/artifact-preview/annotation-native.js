@@ -4,7 +4,7 @@ import { ScrollHandle, TextareaState } from "gpui-base";
 import { home, pickFiles, pickFolder, notify } from "herdr";
 import { annotationTask, dropSheet } from "./annotation-launch.js";
 import { clamp, moveMark, palette } from "./annotation-model.js";
-import { pageBox } from "./annotation-geometry.js";
+import { zoomPage } from "./annotation-geometry.js";
 import { clean, nameOf } from "./links.js";
 
 const SHORTCUTS = { v: "select", h: "hand", p: "pin", r: "box", a: "arrow", d: "pen", t: "text" };
@@ -36,6 +36,12 @@ export class NativeReview {
     this.height = view.bodyHeight;
     this.surface = ["text", "markdown"].includes(view.shown.kind) ? "document" : "picture";
     this.zoom = ["pdf", "html", "markdown", "text"].includes(view.shown.kind) ? "width" : "fit";
+    // Keep the inspected detail in view when the note list changes the
+    // available width. Never transfer a position to another page or file.
+    if (view.shown.image && view.viewport?.pan?.src === view.shown.image && this.surface === "picture") {
+      this.zoom = view.viewport.zoom;
+      this.pan = { ...view.viewport.pan, page: this.page, surface: this.surface };
+    }
     this.state = null;
     this.tool = "pin";
     this.colour = palette[0];
@@ -95,6 +101,10 @@ export class NativeReview {
 
   dispose() {
     if (!this.active) return;
+    if (this.view.viewport && this.pan?.src && this.pan.src === this.view.shown.image && this.surface === "picture") {
+      this.view.viewport.zoom = this.zoom;
+      this.view.viewport.pan = this.pan;
+    }
     this.view.annotations = null;
     this.field.release();
     this.listScroll.release();
@@ -385,12 +395,9 @@ export class NativeReview {
     if (this.mark?.type === "text") this.patch({ style: this.style }, cx);
     cx.notify();
   }
-  scale(factor, cx) {
+  scale(factor, cx, anchor = null) {
     const natural = (this.picture ?? this.view.shown)?.natural;
-    const box = pageBox(natural, this.width, this.height, this.zoom);
-    if (!box) return;
-    this.zoom = clamp((box.w / natural.width) * factor, 0.025, 6);
-    this.drag = null;
+    if (this.busy || this.drag || !zoomPage(this, natural, factor, anchor)) return;
     cx.notify();
   }
   key(e, cx) {

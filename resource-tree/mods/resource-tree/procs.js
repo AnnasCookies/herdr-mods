@@ -117,6 +117,72 @@ else
 fi
 `;
 
+// Built-in Windows PowerShell and CIM. Keep command lines, paths and account
+// details on the sampled machine. CPU counters count 100 ns ticks. PID 0 is
+// the machine's aggregate idle time, so short-lived work still counts.
+export const WINDOWS_SAMPLE = String.raw`
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$os = Get-CimInstance -ClassName Win32_OperatingSystem -Property TotalVisibleMemorySize,FreePhysicalMemory,LastBootUpTime
+$boot = $os.LastBootUpTime.ToUniversalTime()
+$rows = Get-CimInstance -ClassName Win32_Process -Property ProcessId,ParentProcessId,Name,WorkingSetSize,KernelModeTime,UserModeTime,CreationDate,ThreadCount
+$up = [Diagnostics.Stopwatch]::GetTimestamp() / [Diagnostics.Stopwatch]::Frequency
+'@os windows'
+'@clk 10000000'
+'@ncpu ' + [Environment]::ProcessorCount
+'@uptime ' + $up.ToString('R', [Globalization.CultureInfo]::InvariantCulture)
+'@MemTotal: ' + $os.TotalVisibleMemorySize
+'@MemAvailable: ' + $os.FreePhysicalMemory
+$root = [IO.Path]::GetPathRoot($HOME)
+if ($root -match '^[A-Za-z]:') {
+  $drive = [IO.DriveInfo]::new($root)
+  if ($drive.IsReady) {
+    $free = $drive.AvailableFreeSpace
+    '@disk {0} {1}' -f [long](($drive.TotalSize - $free) / 1KB), [long]($free / 1KB)
+  }
+}
+'@win'
+foreach ($row in $rows) {
+  if ($row.ProcessId -eq 0) {
+    if ($null -ne $row.KernelModeTime) { '@idle ' + $row.KernelModeTime }
+    continue
+  }
+  if ($null -eq $row.CreationDate -or $null -eq $row.WorkingSetSize) { continue }
+  $name = ($row.Name -replace '\.exe$', '') -replace '[^\p{L}\p{Nd}_.+ -]', '_'
+  $start = ($row.CreationDate.ToUniversalTime() - $boot).Ticks
+  $ticks = [long]$row.KernelModeTime + [long]$row.UserModeTime
+  '{0} {1} {2} {3} {4} {5} {6}' -f $row.ProcessId, $row.ParentProcessId, $row.WorkingSetSize, $ticks, $start, $row.ThreadCount, $name
+}
+`;
+
+export const powershellArgs = (script) => ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script];
+
+// Herdr reports only the local platform. For a remote link try its last
+// successful reader first. A Git shell on Windows can run uname but cannot
+// provide native Windows PIDs, so reject that sample before trying CIM.
+export async function readProcessSample(exec, machine, platform, lastOS) {
+  const options = { on: machine, timeout: machine ? 15000 : 8000 };
+  const windows = machine ? lastOS === "windows" : platform === "windows";
+  for (const useWindows of machine ? [windows, !windows] : [windows]) {
+    let result;
+    try {
+      result = useWindows
+        ? await exec("powershell.exe", powershellArgs(WINDOWS_SAMPLE), options)
+        : await exec("sh", ["-c", SAMPLE_SCRIPT], options);
+    } catch {
+      // A missing executable rejects the call. Only a remote platform is unknown.
+      if (machine) continue;
+      throw new Error(useWindows ? "Cannot start Windows PowerShell." : "Cannot start sh.");
+    }
+    const { code, stdout } = result;
+    if (useWindows && code === 0 && /^@os windows\s/.test(stdout)) return stdout;
+    if (!useWindows && /^@os (linux|Darwin)\s/.test(stdout)) return stdout;
+    if (!machine) break;
+  }
+  throw new Error(windows ? "Cannot read Windows process counters. Check PowerShell and CIM." : "Cannot read process counters on this machine.");
+}
+
 /** ps's elapsed time, "[[dd-]hh:]mm:ss", in seconds. */
 export function etimeSeconds(text) {
   const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(text.trim());
@@ -151,7 +217,7 @@ function statShare(now, before) {
 
 /**
  * Parses the script's output into a snapshot. `prev` is the previous snapshot from the same
- * machine; Linux CPU needs it. It is ignored when the machine has restarted or more than
+ * machine. Linux and Windows CPU need it. It is ignored when the machine has restarted or more than
  * `maxGap` seconds of its own uptime have passed, so a wall clock change can't skew anything
  * and CPU never averages over a hidden spell.
  *
@@ -172,11 +238,11 @@ export function parseSample(text, prev, { maxGap = Infinity } = {}) {
   const args = new Map(), uids = new Map(), units = new Map();
   // An empty or odd value is "not known", never 0.
   const num = (v) => (v.trim() && Number.isFinite(Number(v.trim())) ? Number(v.trim()) : null);
-  for (const line of text.split("\n")) {
+  for (const line of text.split(/\r?\n/)) {
     if (line.startsWith("@")) {
       const space = line.indexOf(" ");
       const tag = line.slice(1, space > 0 ? space : undefined), value = space > 0 ? line.slice(space + 1) : "";
-      if (["stat", "cg", "args", "ps"].includes(tag)) { section = tag; continue; }
+      if (["stat", "cg", "args", "ps", "win"].includes(tag)) { section = tag; continue; }
       const words = value.trim().split(/\s+/);
       if (tag === "os") snap.os = value.trim();
       else if (tag === "clk") clk = num(value) || 100;
@@ -184,6 +250,7 @@ export function parseSample(text, prev, { maxGap = Infinity } = {}) {
       else if (tag === "ncpu") listed = num(value) ?? 0;
       else if (tag === "online") online = num(value) ?? 0;
       else if (tag === "uptime") snap.uptime = num(value);
+      else if (tag === "idle") snap.idle = num(value);
       else if (tag === "uid") snap.uid = num(value) ?? -1;
       else if (tag === "cpu") snap.stat = words.slice(1).map(Number);
       else if (tag === "MemTotal:") snap.memTotal = (num(value) ?? 0) * 1024;
@@ -224,6 +291,15 @@ export function parseSample(text, prev, { maxGap = Infinity } = {}) {
         ticks: Number(f[11]) + Number(f[12]), threads: Number(f[17]), start: Number(f[19]),
         rss: Number(f[21]) * page, cores: 0, hotFor: null, ageS: 0, uid: -1, unit: "",
       });
+    } else if (section === "win" && snap.os === "windows") {
+      const m = /^(\d+) (\d+) (\d+) (\d+) (-?\d+) (\d+) ([\p{L}\p{N}_.+ -]{1,255})$/u.exec(line);
+      if (!m) continue;
+      const [pid, ppid, rss, ticks, start, threads] = m.slice(1, 7).map(Number);
+      if (!pid || ![pid, ppid, rss, ticks, start, threads].every(Number.isSafeInteger)) continue;
+      snap.procs.set(pid, {
+        pid, ppid, rss, ticks, start, threads, comm: m[7], args: "",
+        cores: 0, hotFor: null, ageS: 0, uid: -1, unit: "",
+      });
     } else if (section === "cg") {
       // cgroup v2: "/proc/<pid>/cgroup:0::/user.slice/.../<unit>"; the last part names the systemd unit.
       const m = /^\/proc\/(\d+)\/cgroup:0::.*\/([^/]+)$/.exec(line);
@@ -257,7 +333,7 @@ export function parseSample(text, prev, { maxGap = Infinity } = {}) {
   // CPU and age run on the machine's own uptime clock, so a slow round trip to a remote
   // machine doesn't stretch or shrink the interval.
   let dt = prev?.uptime != null && snap.uptime != null ? snap.uptime - prev.uptime : 0;
-  if (!(dt >= MIN_GAP && dt <= maxGap)) dt = 0;
+  if (prev?.os !== snap.os || !(dt >= MIN_GAP && dt <= maxGap)) dt = 0;
   for (const p of snap.procs.values()) {
     if (args.has(p.pid)) p.args = args.get(p.pid);
     if (uids.has(p.pid)) p.uid = uids.get(p.pid);
@@ -275,9 +351,17 @@ export function parseSample(text, prev, { maxGap = Infinity } = {}) {
       const held = same && before.hotFor !== null ? before.hotFor : null;
       if (p.cores >= (held === null ? HOT_CORES : COOL_CORES)) p.hotFor = (held ?? 0) + dt;
     }
+    // Windows retains the original parent PID after it exits. A newer
+    // occupant of that PID is unrelated and must not inherit this subtree.
+    if (snap.os === "windows" && snap.procs.get(p.ppid)?.start > p.start) p.ppid = 0;
     push(snap.children, p.ppid, p.pid);
   }
-  if (snap.os !== "linux") {
+  if (snap.os === "windows") {
+    if (dt && snap.ncpu === prev.ncpu && snap.ncpu > 0 && snap.idle != null && prev.idle != null && snap.idle >= prev.idle) {
+      const total = dt * clk * snap.ncpu;
+      snap.cpu = shareOf(total - (snap.idle - prev.idle), total);
+    }
+  } else if (snap.os !== "linux") {
     let sum = 0;
     for (const p of snap.procs.values()) sum += p.cores;
     snap.cpu = snap.procs.size ? shareOf(sum, snap.ncpu) : null;
@@ -296,7 +380,7 @@ function push(map, key, value) {
 }
 
 const INTERPRETERS = new Set(["node", "nodejs", "bun", "bunx", "deno", "npm", "npx", "pnpm", "python", "uv", "uvx", "ruby", "perl", "java"]);
-const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "nu", "pwsh", "xonsh", "ksh"]);
+const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "nu", "pwsh", "powershell", "cmd", "xonsh", "ksh"]);
 
 /**
  * A readable name for an MCP server from its first words: a package (`chrome-devtools-mcp@1.1`,
@@ -533,6 +617,7 @@ const isService = (unit) => unit.endsWith(".service") && !unit.startsWith("hc-ho
  * counted here by mistake, so the Detached line says so.
  */
 export function detached(snap, inTerminals, unknown = 0) {
+  if (snap.os === "windows") return []; // No Unix ownership or reparenting semantics.
   const reapers = new Set([1, ...[...snap.procs.values()].filter((p) => p.comm === "systemd" || p.comm === "launchd").map((p) => p.pid)]);
   const roots = [...snap.procs.values()].filter((p) => {
     if (p.uid !== snap.uid || !reapers.has(p.ppid) || inTerminals.has(p.pid)) return false;

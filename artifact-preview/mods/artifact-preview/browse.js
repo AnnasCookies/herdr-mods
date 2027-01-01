@@ -85,7 +85,9 @@ export function moreLabel(more) {
 export function parentPath(path) {
   const clean = String(path || "/").replace(/\/+$/, "") || "/";
   if (clean === "/") return "/";
+  if (/^[a-z]:$/i.test(clean)) return clean + "/";
   const at = clean.lastIndexOf("/");
+  if (at === 2 && /^[a-z]:/i.test(clean)) return clean.slice(0, 3);
   return at <= 0 ? "/" : clean.slice(0, at);
 }
 
@@ -135,9 +137,10 @@ export function breadcrumbs(path, home) {
   const homeClean = home ? String(home).replace(/\/+$/, "") : "";
   if (clean === "~") return [{ label: "~", path: "~" }];
   if (clean === "/") return [{ label: "/", path: "/" }];
-  const crumbs = [{ label: "/", path: "/" }];
-  let acc = "";
-  for (const part of clean.split("/").filter(Boolean)) {
+  const drive = /^[a-z]:/i.exec(clean)?.[0] ?? "";
+  const crumbs = [{ label: drive + "/", path: drive + "/" }];
+  let acc = drive;
+  for (const part of clean.slice(drive.length).split("/").filter(Boolean)) {
     acc += `/${part}`;
     crumbs.push({ label: homeClean && acc === homeClean ? "~" : part, path: acc });
   }

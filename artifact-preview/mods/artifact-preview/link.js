@@ -12,7 +12,9 @@ function boardTarget(url) {
 export async function handleLink({ link, source }) {
   const target = link.kind === "file" ? linkTarget(link, source) : link.kind === "url" ? boardTarget(link.url) : null;
   if (!target) return "pass";
-  const payload = { ...target, from: linkFrom(source), at: Date.now() };
+  // A literal percent escape may remain after decoding once (e.g. %2520).
+  // Reloading a click must never decode it again as a legacy path.
+  const payload = { ...target, ...(target.path ? { literalPath: true } : {}), from: linkFrom(source), at: Date.now() };
   // Every Preview copy follows `current`; `open` stays as an alias for one release.
   setShared("artifact-preview.current", payload);
   setShared("artifact-preview.open", payload);

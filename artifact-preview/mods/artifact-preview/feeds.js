@@ -2,7 +2,7 @@
 // Methods of the Preview view, mixed in by main.js; its state is set up in initFeeds().
 import { appHome, checking, exec, notify, setShared, shared, spaces, window } from "herdr";
 import { unlink } from "fs/promises";
-import { Buffer } from "buffer";
+import { decodeText } from "./wire.js";
 import { CACHE_KEEP, LISTED, kindOf, fmtSize } from "./artifacts.js";
 import { fileKey, normaliseStore } from "./review.js";
 import { PROJECT_SCRIPT, PUSH_SCRIPT } from "./scripts.js";
@@ -11,7 +11,7 @@ import {
   LINK_RECORDS_SCRIPT, LINK_CHECK_SCRIPT, clean, isBoardUrl, nameOf, parseRecords, matchLinks, pushableLinks, arrivals, parseCheck,
 } from "./links.js";
 import {
-  MAX_PUSH_BYTES, MAX_AUTO_BYTES, parseInventory, projectSlug, pushUrl, autoSafe, markdownBeside, pushWarnings, parsePush, remember, knownHashes, byHash, boardState, boardTitle,
+  MAX_PUSH_BYTES, MAX_AUTO_BYTES, boardLimit, parseInventory, projectSlug, pushUrl, autoSafe, markdownBeside, pushWarnings, parsePush, remember, knownHashes, byHash, boardState, boardTitle,
   sensitive, PRIVATE_PART, REFUSED,
 } from "./board.js";
 import {
@@ -24,7 +24,6 @@ const CHECK_MS = 15000;
 const BOARD_MS = 30000;
 const PUSH_CLAIM_MS = 120000;
 const SKIPPED_KEEP = 20;
-const decodeLine = (line) => Buffer.from(line, "base64").toString("utf8");
 
 export const feeds = {
   /** What the link records, the board and pushes are up to. Kept apart so a test can set it up alone. */
@@ -108,14 +107,13 @@ export const feeds = {
   readLinks(cx, machine, force) {
     const feed = this.feed(machine);
     if (feed.busy || (!force && Date.now() - feed.at < (machine ? REMOTE_LINKS_MS : LINKS_MS))) return;
-    if (!machine && window()?.platform === "windows") { feed.read = true; return; }
     feed.busy = true;
     cx.spawn(async (cx) => {
       let changed = false;
       try {
-        const r = await runSh(LINK_RECORDS_SCRIPT, [feed.sig], machine, 15000);
+        const r = await runSh(LINK_RECORDS_SCRIPT, [feed.sig], machine, 15000, "links");
         if (r.code !== 0) throw new Error(r.code === 3 ? "The links folder can't be read" : clean(r.stderr, 160) || `exit ${r.code}`);
-        const found = parseRecords(r.stdout, decodeLine, boards());
+        const found = parseRecords(r.stdout, decodeText, boards());
         if (!found) throw new Error("The links folder gave an unreadable answer");
         changed = Boolean(feed.error) || !feed.read || !found.same;
         if (!found.same) Object.assign(feed, { sig: found.sig, records: found.records, home: found.home ?? null });
@@ -174,7 +172,7 @@ export const feeds = {
     check.busy = true;
     cx.spawn(async (cx) => {
       try {
-        const r = await runSh(LINK_CHECK_SCRIPT, [enc(`${wanted}\n`)], machine, 15000);
+        const r = await runSh(LINK_CHECK_SCRIPT, [enc(`${wanted}\n`)], machine, 15000, "check-links");
         if (r.code !== 0) return;
         const seen = parseCheck(r.stdout, paths);
         const changed = JSON.stringify([...seen]) !== JSON.stringify([...check.seen]);
@@ -226,6 +224,9 @@ export const feeds = {
   showList(cx, tab = null) {
     if (this.editing) this.exitEditMode(cx);
     this.view = "list";
+    this.transfer = null;
+    this.reportConfirm = false;
+    this.limitOpen = false;
     if (tab) this.tab = tab;
     // The list marks what is new on its rows, so the notice has been answered.
     if (this.tab === "links") this.fresh = null;
@@ -282,11 +283,12 @@ export const feeds = {
     await secureCache("board");
     const part = `${path}.${sha1(`${Date.now()}:${Math.random()}`).slice(0, 8)}.part`;
     try {
-      const r = await exec("curl", ["-q", "-g", "-sS", "-f", "-m", "30", "--max-filesize", String(MAX_PUSH_BYTES), "-o", part, url], { cwd: appHome(), timeout: 35000 });
+      const limit = boardLimit(kindOf(path), this.htmlLimitMiB());
+      const r = await exec("curl", ["-q", "-g", "-sS", "-f", "-m", "90", "--max-filesize", String(limit), "-o", part, url], { cwd: appHome(), timeout: 95000 });
       if (r.code === 22) throw new Error("It isn't on the board any more");
-      if (r.code === 63) throw new Error("Too big to preview. Open it in the browser.");
+      if (r.code === 63) throw new Error(`Board download exceeds ${fmtSize(limit)}. Check the file limit or open it in your browser.`);
       if (r.code !== 0) throw new Error(`Can't fetch it from the board: ${clean(r.stderr, 160) || `curl exit ${r.code}`}`);
-      const moved = await runSh(PROMOTE_SCRIPT, [enc(part), enc(path)], null, 10000);
+      const moved = await runSh(PROMOTE_SCRIPT, [enc(part), enc(path)], null, 10000, "promote");
       if (moved.code !== 0) throw new Error("Couldn't keep the board's copy");
       this.prune(`${appHome()}/${CACHE}/board`, CACHE_KEEP);
     } finally {
@@ -350,8 +352,16 @@ export const feeds = {
         return;
       }
       const warnings = [...(why ? [why] : []), ...pushWarnings({ path: file.path, real, kind, relative, told: this.told() })];
+      const limit = boardLimit(kind, this.htmlLimitMiB());
+      if (file.size > limit) {
+        notify({ title: "Too large for the board", body: `This file is ${fmtSize(file.size)}. The limit is ${fmtSize(limit)}.`, level: "warning", timeout: 6000 });
+        return;
+      }
+      if (kind === "html" && file.size > MAX_PUSH_BYTES) {
+        warnings.push(`Share the full ${fmtSize(file.size)} report, including any embedded data? Anyone with board access can read it.`);
+      }
       if (!warnings.length) { this.doPush(cx, file, project, real, origin); return; }
-      this.pushAsk = { key, file, warnings, project, real, origin };
+      this.pushAsk = { key, file, warnings, project, real, origin, limit: Math.min(limit, file.size || MAX_PUSH_BYTES) };
       cx.notify();
     });
   },
@@ -435,7 +445,7 @@ export const feeds = {
     cx.notify();
   },
 
-  doPush(cx, file, project, real, origin) {
+  doPush(cx, file, project, real, origin, limit = MAX_PUSH_BYTES) {
     if (!origin || origin !== boardHost()) return;
     this.pushAsk = null;
     this.pushing = true;
@@ -443,7 +453,8 @@ export const feeds = {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const sent = await this.sendToBoard(file, project, MAX_PUSH_BYTES, { real, origin });
+        const max = Math.min(limit, boardLimit(kindOf(file.path), this.htmlLimitMiB()));
+        const sent = await this.sendToBoard(file, project, max, { real, origin });
         if (sent) notify({ title: sent.already ? "Already on the board" : "On the board", body: sent.url, level: "success", timeout: 3500 });
         this.boardAt = 0;
       } catch (e) {
@@ -484,7 +495,7 @@ export const feeds = {
       setShared(`${NAME}.board.told`, ask.origin);
       setShared(`${NAME}.autopush`, { origin: ask.origin, spaces: { ...this.autoSpaces(), [ask.auto]: Date.now() } });
     } else if (ask.key === "hand" || ask.key === this.currentKey()) {
-      this.doPush(cx, ask.file, ask.project, ask.real, ask.origin);
+      this.doPush(cx, ask.file, ask.project, ask.real, ask.origin, ask.limit);
     }
   },
 

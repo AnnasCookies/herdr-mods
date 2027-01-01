@@ -59,6 +59,36 @@ async function fixture() {
   await settle();
   return { view, cx, n: view.annotations, actions, settle };
 }
+test("native annotation shares the inspected area with Preview without changing review data", async () => {
+  const { view, cx, n, settle } = await fixture();
+  n.dispose();
+  view.htmlMode = "visual";
+  view.shown = { kind: "html", image: "report.png", natural: { width: 1280, height: 8000 } };
+  view.viewport = {
+    zoom: 1,
+    pan: { src: "report.png", x: 235, y: 4021, box: { w: 1280, h: 8000, maxX: 736, maxY: 7616 } },
+  };
+  annotate(view, cx);
+  await settle();
+  const review = view.annotations;
+  expect(review.pan).toMatchObject({ src: "report.png", x: 235, y: 4021, page: 1, surface: "picture" });
+  review.scale(1.25, cx, { x: 0.3, y: 0.55 });
+  expect(review.zoom).toBe(1.25);
+  expect(review.dirty).toBe(false);
+  review.drag = { action: "create" };
+  review.scale(1.25, cx);
+  expect(review.zoom).toBe(1.25);
+  review.drag = null;
+  review.dispose();
+  expect(view.viewport.zoom).toBe(1.25);
+  expect(view.viewport.pan.y).toBeGreaterThan(4021);
+  view.shown.image = "another.png";
+  annotate(view, cx);
+  await settle();
+  expect(view.annotations.zoom).toBe("width");
+  expect(view.annotations.pan).toBeUndefined();
+});
+
 test("Annotate starts inside Preview and only a deliberate handoff starts the browser", async () => {
   const { view, n, cx, actions, settle } = await fixture();
   expect(actions()).toEqual(["load"]);

@@ -22,6 +22,48 @@ test("a snapshot keeps only the address, recognised agent and start time for eac
   });
 });
 
+test("Agy is recognised inside PowerShell locally and over a link, even before its report arrives", () => {
+  const shell = { key: "shell", shell: true, agent: false };
+  const base = { ...terminal("t1"), program: shell, report: { app: "antigravity" } };
+  const result = compare([
+    { ...base, foreground: { name: "agy.exe" } },
+    { ...base, address: "studio/t10r", report: null, foreground: { name: "C:\\Tools\\AGY.EXE" } },
+    { ...base, address: "t3", report: { app: "antigravity-cli" } },
+    terminal("t4", "antigravity"),
+    { ...terminal("t5"), status: null, program: { key: "agy", agent: false } },
+  ], machines);
+  expect(result.live.map((r) => r.kind)).toEqual(["agy", "agy", "agy", "agy", "agy"]);
+  expect(result.groups.fresh.every((r) => r.label === "Agy (Antigravity)")).toBe(true);
+  const before = snapshot(result.live, 200);
+  expect(before.rows[0]).toEqual({ address: "t1", kind: "agy", born: 100 });
+  const after = compare([base], machines, before);
+  expect(after.groups.same[0].address).toBe("t1");
+  expect(after.groups.changed[0].command).toBe("agy conversations list");
+  expect(compare([{ ...base, created_ms: 300 }], machines, before).groups.changed[0].note).toBe("Address reused");
+});
+
+test("returning to the shell drops Agy and arguments or a title cannot impersonate it", () => {
+  const base = { ...terminal("t1"), program: { key: "shell", shell: true }, title: "agy.exe", argv: ["pwsh.exe", "agy"] };
+  const old = snapshot([{ address: "t1", kind: "agy", born: 100 }], 200);
+  const result = compare([
+    { ...base, report: { app: "antigravity" }, foreground: { name: "pwsh.exe" } },
+    { ...base, address: "t2", foreground: { name: "not-agy.exe", argv: ["agy"] } },
+    { ...base, address: "t3", report: { app: "antigravity-fake" } },
+    { ...base, address: "t4", state: "exited", foreground: { name: "agy.exe" } },
+  ], machines, old);
+  expect(result.live).toEqual([]);
+  expect(result.groups.changed[0]).toMatchObject({ note: "No agent here", command: "agy conversations list" });
+});
+
+test("a live local terminal can precede its layout without reviving an unavailable machine", () => {
+  const local = { ...terminal("t1"), report: { app: "antigravity" } };
+  const linked = { ...local, address: "studio/t1" };
+  expect(compare([local, linked], []).live.map((r) => r.address)).toEqual(["t1"]);
+  for (const layout of ["unavailable", "loading"]) {
+    expect(compare([local, linked], [{ name: null, layout }]).live).toEqual([]);
+  }
+});
+
 test("a stale machine never looks like a lost agent, even with cached terminal data", () => {
   for (const layout of ["loading", "unavailable"]) {
     const routes = [{ name: null, layout: "ready" }, { name: "studio", layout }];
@@ -78,7 +120,7 @@ test("malformed and oversized snapshots fail closed, while extra fields never be
 });
 
 test("the panel has no process, file, network or terminal content API", () => {
-  for (const file of ["main.js", "recovery.js", "kit.js"]) {
+  for (const file of ["main.js", "recovery.js", "snapshot-view.js", "snapshot.js", "kit.js"]) {
     const source = readFileSync(join(import.meta.dir, "..", "mods", "session-recovery", file), "utf8");
     expect(source).not.toMatch(/\b(exec|hc|fetch|readTextFile|writeTextFile|terminalRows|sessionStorage)\b|fs\/promises/);
   }

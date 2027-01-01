@@ -11,13 +11,34 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 // @ts-expect-error TS7016: the mod ships as plain JavaScript.
-import { browserEntry, createAnnotationServer } from "../mods/artifact-preview/annotation-server.js";
+import { browserEntry, createAnnotationServer, privateDirectory } from "../mods/artifact-preview/annotation-server.js";
 
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
   while (stops.length) await stops.pop()!();
 });
+
+function expectOwnerOnly(file: string, mode: number) {
+  if (process.platform !== "win32") {
+    expect(statSync(file).mode & 0o777).toBe(mode);
+    return;
+  }
+  const script = `
+    $ErrorActionPreference = 'Stop'
+    [Console]::InputEncoding = [Text.Encoding]::UTF8
+    $path = [Console]::In.ReadToEnd()
+    $acl = if ([IO.Directory]::Exists($path)) { [IO.Directory]::GetAccessControl($path) } else { [IO.File]::GetAccessControl($path) }
+    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    if ($acl.GetOwner([Security.Principal.SecurityIdentifier]) -ne $sid -or !$acl.Access.Count) {exit 1}
+    foreach ($rule in $acl.Access) {
+      if ($rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -ne $sid) {exit 2}
+    }`;
+  const result = Bun.spawnSync(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+    { stdin: Buffer.from(file), stdout: "ignore", stderr: "ignore", timeout: 6000 });
+  expect(result.exitCode).toBe(0);
+}
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), "herdr-annotation-"));
@@ -67,7 +88,7 @@ test("the opener only gets a private local file without the bearer or document p
   expect(file.protocol).toBe("file:");
   expect(entry.target).not.toContain(hash.slice(1));
   expect(entry.target).not.toContain(source.path);
-  expect(statSync(file).mode & 0o777).toBe(0o600);
+  expectOwnerOnly(fileURLToPath(file), 0o600);
   expect(readFileSync(file, "utf8")).toContain(origin + "/" + hash);
   entry.remove();
   expect(existsSync(file)).toBe(false);
@@ -127,8 +148,8 @@ test("save is explicit, private, content-bound and refuses a stale second window
   const saved = readdirSync(file.directory);
   expect(saved).toHaveLength(1);
   const record = join(file.directory, saved[0]!);
-  expect(statSync(file.directory).mode & 0o077).toBe(0);
-  expect(statSync(record).mode & 0o077).toBe(0);
+  expectOwnerOnly(file.directory, 0o700);
+  expectOwnerOnly(record, 0o600);
   expect(JSON.parse(readFileSync(record, "utf8"))).toEqual(state);
   expect(readFileSync(file.asset, "utf8")).toBe("<main>Example</main>");
   const later = await editor(file);
@@ -168,7 +189,7 @@ test("only an explicit valid send uses the captured agent, and no implementation
 test("the image and optional HTML picture are pinned to the actual file at launch", async () => {
   const file = fixture();
   const picture = join(file.directory, "page.png");
-  mkdirSync(file.directory, { mode: 0o700 });
+  privateDirectory(file.directory);
   writeFileSync(picture, "fixture");
   const html = await editor({ ...file, picture });
   const svg = await editor({ ...file, asset: picture, name: "Page.SVG", kind: "svg" });

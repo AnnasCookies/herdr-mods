@@ -26,6 +26,22 @@
         }
       ]
     },
+    "compact_header": {
+      "kind": "switch",
+      "label": "Compact header",
+      "description": "Reduce the space above the tabs and search field.",
+      "default": true,
+      "set": {
+        "on": {
+          "tabs": { "size": { "px": 38 } },
+          "sidebar-top": { "size": { "px": 38 } }
+        },
+        "off": {
+          "tabs": { "size": { "px": 46 } },
+          "sidebar-top": { "size": { "px": 46 } }
+        }
+      }
+    },
     "pane_gaps": {
       "kind": "choice",
       "label": "Pane gaps",
@@ -240,6 +256,15 @@
   ],
   "children": [
     {
+      "id": "usage-timer",
+      "type": "block",
+      "size": { "px": 0 },
+      "min": 0,
+      "max": 0,
+      "resizable": false,
+      "content": { "mod": "usage-view" }
+    },
+    {
       "id": "sidebar",
       "type": "column",
       "size": {
@@ -257,7 +282,7 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "sheet-side",
+            "mod": "sheet-tabs-resources",
             "props": {
               "part": "top"
             }
@@ -281,7 +306,7 @@
               },
               "min": 90,
               "content": {
-                "mod": "sheet-side",
+                "mod": "sheet-tabs-resources",
                 "props": {
                   "part": "spaces"
                 }

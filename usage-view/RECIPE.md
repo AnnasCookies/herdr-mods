@@ -59,7 +59,7 @@ Make sure `bun.exe` and the provider CLIs you use are on the Windows PATH seen b
 | Harness | Source | With the conversation closed |
 | --- | --- | --- |
 | Agy | [Agy usage command](https://antigravity.google/docs/cli/commands/usage/) via `agy --no-server usage --json` | Reads Gemini five-hour and weekly buckets. Excludes third-party models |
-| Grok | [Grok 2 usage command](https://forum.cursor.com/t/enable-grok-usage-json-for-plan-usage-limits-outside-the-interactive-tui/181335) via `grok usage --json` | Reads a complete weekly result. Grok 1 is skipped even if it lists the command |
+| Grok | [Grok 2 usage command](https://forum.cursor.com/t/enable-grok-usage-json-for-plan-usage-limits-outside-the-interactive-tui/181335) via `grok usage --json` | Shows the measured percentage and reset. If Grok returns a null period, **Quota only** means there is no reliable pace estimate. Grok 1 is skipped even if it lists the command |
 | Claude Code | Optional [status line](#use-claude-code-readings) or your own writer | Shows the latest snapshot. Only new readings advance its age |
 | Codex | Your own `usage.json` writer | Shows the latest snapshot. Refresh cannot create new figures |
 

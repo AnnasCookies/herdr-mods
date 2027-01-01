@@ -401,7 +401,9 @@ export default class Usage extends View {
     const { code } = result.value;
     if (code === 4) return failed("Its refresher isn't installed here");
     if (id === "google" || id === "xai") {
-      if (code === 5) return failed(`Check your ${HARNESS[id]} sign-in and try again`);
+      if (code === 9 && id === "xai") return failed("Grok is signed out. Run grok login on this machine.");
+      if (code === 10) return failed("The quota command timed out");
+      if (code === 5) return failed(id === "xai" ? "Grok’s quota command failed" : "Check your Agy sign-in and try again");
       if (code === 6) return failed(`${HARNESS[id]} returned no usable quota`);
       if (code === 7) return failed("Couldn't save the quota snapshot");
       if (code === 8) return failed(id === "xai" ? "Quota checks need Grok 2 or later" : "Update Agy to check Gemini quota");
@@ -672,7 +674,7 @@ export default class Usage extends View {
     if (v.ahead) say(`Dated in the future: check the clock on ${v.sourceMachine ?? "this computer"}`, t.working);
     if (v.otherAccount) say(`${v.otherAccount} shows other reset times, perhaps a second account`, t.working);
     if (!usable) {
-      say(whyText(v.reason));
+      if (!vain || v.reason !== "no-source") say(whyText(v.reason));
       if (id === "google" && GEMINI_HINT) say(GEMINI_HINT, t.dim);
     } else if (v.status === "rolled") {
       say(id === "google" && GEMINI_HINT ? `Reset since this reading. ${GEMINI_HINT}` : "Reset since this reading", t.muted);
@@ -682,7 +684,9 @@ export default class Usage extends View {
     } else if (v.exhausted && !v.windows.some((w) => w.capped)) {
       say(`The selector has it as used up${v.exhaustedUntilMs === null ? "" : ` until ${formatWhen(v.exhaustedUntilMs, nowMs)}`}`, t.blocked);
     } else if (v.status === "ok" && !Number.isFinite(primaryWindow(v)?.elapsedPct)) {
-      say("A window length and reset time are needed to compare pace");
+      say(id === "xai" && primaryWindow(v)?.lengthMinutes === null
+        ? "Grok supplied no period length. Pace is unavailable."
+        : "A window length and reset time are needed to compare pace");
     }
     const running = v.windows.find((w) => w.runOutAtMs !== null);
     if (running) say(`${windowName(running)} runs out ${formatWhen(running.runOutAtMs, nowMs, {}, true)} at this rate`, t.working);
@@ -702,6 +706,7 @@ export default class Usage extends View {
     if (v.status !== "ok") return ["Unknown", t.muted];
     if (this.probing.has(v.provider)) return ["Checking", t.muted];
     if (underPressure(v)) return ["At risk", t.working];
+    if (v.provider === "xai" && primaryWindow(v)?.lengthMinutes === null) return ["Quota only", t.muted];
     if (!rank) return ["Unranked", t.muted];
     return [rank === 1 ? "First choice" : `#${rank}`, rank === 1 ? t.accent : t.muted];
   }
@@ -729,7 +734,7 @@ export default class Usage extends View {
     const target = manual && this.drag?.over === id && !dragging;
     const fast = fastSpend(v);
     const pace = fast ? "Ahead of pace" : v.slack > 0.02 ? "Below pace" : "On pace";
-    const showPace = rank || (v.status === "ok" && !v.failed && !v.sourceFailed && !v.otherAccount && !busy && underPressure(v));
+    const showPace = rank || (v.status === "ok" && Number.isFinite(primaryWindow(v)?.elapsedPct) && !v.failed && !v.sourceFailed && !v.otherAccount && !busy && underPressure(v));
     return v_flex().id(`uv-card-${id}`).min_w(0).p(11).gap(4).rounded(9).border(1)
       .bg(target ? alpha(t.accent, 0.17) : best ? alpha(t.accent, 0.045) : t.surface)
       .border_color(target ? t.accent : best ? alpha(t.accent, 0.46) : t.border)

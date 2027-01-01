@@ -345,7 +345,9 @@ export function selectSource(entries, preferred, nowMs, policy = DEFAULT_POLICY)
     const local = { machine: null, reading: here };
     if (!there) { selected[id] = local; continue; }
     const away = { machine: preferred, reading: there };
-    const usable = (r) => !r.failed && !isDemo(r) && worth(r, nowMs, policy) === 3;
+    const usable = (r) => !r.failed && !isDemo(r) && (worth(r, nowMs, policy) === 3 ||
+      (!ageOf(r, nowMs, policy).stale && r.readAtMs > 0 && r.windows.some((w) =>
+        !w.scoped && !w.dropped && w.lengthMinutes === null && w.resetsAtMs > nowMs)));
     const capped = (r) => !isDemo(r) && providerSlack(r.windows, { nowMs, exhaustedAt: policy.exhaustedAt }).exhausted;
     const ready = !remote.failed?.includes(id) && usable(there);
     // Keep the last useful figures for display when neither side can confirm them.
@@ -387,7 +389,7 @@ export function askOrder(entries, id, nowMs) {
 }
 
 /** Providers whose sign-in only their own program renews, so a computer it isn't used on stops answering. */
-const RENEWED_BY = { anthropic: "Claude Code", xai: "Grok" };
+const RENEWED_BY = { anthropic: "Claude Code" };
 
 /**
  * Why asking gave nothing, in words. `failures`: `[{ machine, why }]` in the order asked, `why` null when
@@ -396,6 +398,9 @@ const RENEWED_BY = { anthropic: "Claude Code", xai: "Grok" };
  */
 export function askedInVain(id, failures) {
   if (failures.length === 1 && failures[0].why) return failures[0].why;
+  if (id === "xai" && failures.some((f) => f.why)) {
+    return failures.map((f) => (f.machine ?? "Local") + " · " + (f.why || "No fresh quota")).join("\n");
+  }
   const names = failures.map((f) => f.machine ?? "this computer");
   const from = names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : names[0];
   const program = RENEWED_BY[id];

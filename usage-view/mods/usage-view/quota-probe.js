@@ -36,10 +36,16 @@ if (!isAbsolute(dir)) process.exit(7);
 
 function run(args, check) {
   const result = Bun.spawnSync([bin, ...args], {
-    stdin: "ignore", stdout: "pipe", stderr: check ? "pipe" : "ignore",
-    timeout: check ? 3000 : 10000, maxBuffer: 262144,
+    stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    timeout: check ? 3000 : google ? 10000 : 20000, maxBuffer: 262144,
   });
-  if (!result.success) process.exit(5);
+  if (!result.success) {
+    // Never echo provider diagnostics. Only a specific sign-in refusal warrants
+    // asking the user to log in. A cold background service can also time out.
+    if (result.signalCode || result.error?.code === "ETIMEDOUT") process.exit(10);
+    if (!google && !check && /\bnot signed in\b/i.test(result.stderr.toString())) process.exit(9);
+    process.exit(5);
+  }
   return result.stdout.toString() + (check ? result.stderr.toString() : "");
 }
 
@@ -80,8 +86,11 @@ function getQuota() {
       add(minutes, 100 - left * 100, bucket.reset_time);
     }
   } else {
-    if (data.status !== "ok" || data.partialFailure != null || data.period !== "weekly") process.exit(6);
-    add(10080, data.usedPercent, data.resetsAt);
+    if (data.status !== "ok" || data.partialFailure != null) process.exit(6);
+    // Grok 2.0.31 also supplies a measured allowance with a reset but no
+    // duration. A reset alone does not tell us when the period started.
+    if (data.period !== "weekly" && data.period !== null) process.exit(6);
+    add(data.period === "weekly" ? 10080 : null, data.usedPercent, data.resetsAt);
   }
   return { at, windows };
 }
@@ -154,7 +163,7 @@ export PATH`;
 
 const probe = (id) => ({
   afresh: true,
-  timeout: 18_000,
+  timeout: id === "xai" ? 28_000 : 18_000,
   script: `${TOOL_PATH}
 bun --no-env-file -e '${PROGRAM.replace(/'/g, "'\\''")}' ${id} "\${XDG_STATE_HOME:-$HOME/.local/state}/herdr-usage" >/dev/null 2>&1`,
 });
@@ -170,8 +179,9 @@ export function quotaReading(provider, text, base) {
   if (!Object.keys(data).length) return base;
   const quota = data[provider];
   if (Object.keys(data).length !== 1 || !isObject(quota) || Object.keys(quota).length !== 2 || !Number.isSafeInteger(quota.at) || quota.at <= 0 || quota.at > 8.64e15) return bad();
-  const lengths = provider === "google" ? [300, WEEK] : [WEEK];
-  if (!Array.isArray(quota.windows) || quota.windows.length !== lengths.length) return bad();
+  if (!Array.isArray(quota.windows)) return bad();
+  const lengths = provider === "google" ? [300, WEEK] : [quota.windows[0]?.lengthMinutes === null ? null : WEEK];
+  if (quota.windows.length !== lengths.length) return bad();
   const windows = [];
   for (const length of lengths) {
     const w = quota.windows.find((v) => isObject(v) && v.lengthMinutes === length);

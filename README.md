@@ -17,6 +17,8 @@
 
 **4 · Review the result.** Open [Preview](artifact-preview/RECIPE.md) and choose **Annotate**. Draw a box, add a note, paste a screenshot, then **Save**, **Save a copy** or **Send to agent**. Use the optional browser editor to change HTML text and formatting directly.
 
+**Large HTML reports** can render on a linked computer. Only the snapshot travels to Herdr. Choose **Open full report** to search or filter the complete page, or **HTML · 128 MiB** to [set your own limit](artifact-preview/RECIPE.md#large-html-reports).
+
 [![An annotated document in Herdr with coloured highlights and a list of comments](artifact-preview/preview.png)](artifact-preview/RECIPE.md#annotate-inside-herdr)
 
 | [Resources](resource-tree/RECIPE.md) | [Session recovery](session-recovery/RECIPE.md) |

@@ -13,6 +13,10 @@ export const DEFAULT_HTML_WIDTH = 1280;
 
 const PDF_ZOOMS = { fit: 1400, large: 2200, max: 3200 };
 const REMOTE_POLICY = "default-src http: https: ws: wss: data: blob: 'unsafe-inline' 'unsafe-eval'; object-src 'none'";
+// A transferred standalone page must not be able to include neighbouring
+// files on the receiving computer. The policy goes before any document bytes.
+export const REPORT_HEADER = `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${REMOTE_POLICY}">`;
+export const REPORT_HEIGHT = 3200;
 const PROBE =
   `<script>addEventListener("load",()=>setTimeout(()=>{const d=document.documentElement,b=document.body;d.setAttribute("data-herdr-pv-h",String(Math.max(d.scrollHeight,b?b.scrollHeight:0)))},2500))</script>`;
 

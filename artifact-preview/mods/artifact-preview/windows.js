@@ -141,7 +141,7 @@ export function openWindowsFile(path) {
   native("Start-Process -FilePath $v.path", { path: local(path) });
 }
 
-function html(url, output, width, max, network) {
+function html(url, output, width, max, network, snapshot) {
   if (!url.startsWith("file:///") || ![900,1280].includes(width) || !Number.isInteger(max) || max < 200 || max > 8000) fail(2);
   const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA].filter(Boolean);
   const browsers = ["Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe", "BraveSoftware/Brave-Browser/Application/brave.exe"];
@@ -165,13 +165,13 @@ function html(url, output, width, max, network) {
       "--force-webrtc-ip-handling-policy=disable_non_proxied_udp");
     const draw = (height, flag) => {
       const result = Bun.spawnSync([...args, "--window-size=" + width + "," + height, flag, url],
-        { cwd: work, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 20000, maxBuffer: 24 * MiB });
+        { cwd: work, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: snapshot ? 40000 : 20000, maxBuffer: 24 * MiB });
       if (!result.success) fail(9);
       return result.stdout;
     };
-    const dom = draw(800, "--dump-dom").toString();
+    const dom = snapshot ? "" : draw(800, "--dump-dom").toString();
     const full = Number(/data-herdr-pv-h="(\d+)"/.exec(dom)?.[1] || 0);
-    const height = Math.min(max, Math.max(200, full || 2400));
+    const height = snapshot ? max : Math.min(max, Math.max(200, full || 2400));
     const png = join(work, "shot.png");
     draw(height, "--screenshot=" + png);
     if (!statSync(png).size) fail(9);
@@ -302,6 +302,13 @@ function run(op, args) {
   switch (op) {
     case "transfer": return transfer(args);
     case "cache": return cache(args);
+    case "open-report": {
+      const file = path();
+      if (dirname(file).toLowerCase() !== join(process.cwd(), "data", "artifact-preview", "reports").toLowerCase() ||
+          !/^[a-f0-9]{24}\.html$/.test(basename(file)) || !lstatSync(file).isFile()) fail(2);
+      openWindowsFile(file);
+      return "";
+    }
     case "prepare": requirePrivate(first); return "";
     case "links": return records(first);
     case "check-links": return decode(first).trimEnd().split("\n").map((value) => {
@@ -316,7 +323,7 @@ function run(op, args) {
       return [mtime, size, inode, rev, normal(p)].join(" ");
     }
     case "chunk": return slice(path(), Number(second), Number(third));
-    case "html": return html(decode(first), local(decode(second)), Number(third), Number(fourth), fifth);
+    case "html": return html(decode(first), local(decode(second)), Number(third), Number(fourth), fifth, args[5] === "snapshot");
     case "pdf-info": return renderPDF(path(), 0, 1);
     case "pdf-page": {
       const bytes = renderPDF(path(), Number(third), Number(fourth));

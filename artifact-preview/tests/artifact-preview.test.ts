@@ -23,6 +23,17 @@ test("recent files and terminal clicks use the terminal folder without an agent 
   expect(linkTarget({ raw: "./app.ts" }, source)).toBeNull();
 });
 
+test("raw terminal links decode once while a verified path keeps its literal name", () => {
+  const source = { machine: "studio", cwd: "/work" };
+  expect(linkTarget({ raw: "/reports/File%20finder.html" }, source)).toEqual({ path: "/reports/File finder.html", machine: "studio" });
+  expect(linkTarget({ raw: "file:///D:/reports/Jos%C3%A9%20notes.pdf:7" }, source)?.path).toBe("D:/reports/José notes.pdf");
+  expect(linkTarget({ raw: "x%2520y.png" }, source)?.path).toBe("/work/x%20y.png");
+  expect(linkTarget({ raw: "x%20y.png", path: "/work/x%20y.png" }, source)?.path).toBe("/work/x%20y.png");
+  for (const raw of ["%2e%2e/page.html", "bad%2Fpath.html", "bad%5Cpath.md", "%00.png", "%c3.pdf"]) {
+    expect(linkTarget({ raw }, source)).toBeNull();
+  }
+});
+
 test("the default configuration ignores board links and addresses left in shared state", () => {
   expect(boardBase(board)).toBeNull();
   expect(boardList(board)).toEqual([]);
@@ -159,4 +170,45 @@ test.skipIf(process.platform !== "win32")("Windows helpers browse and read a syn
   expect(run("chunk", input, "0", String(page.length)).stdout).toBe(Buffer.from(page).toString("base64"));
   expect(run("stat", "relative-path.html").status).not.toBe(0);
   expect(run("stat", input + ":stream").status).not.toBe(0);
+});
+
+test("HTML limits are whole MiB and independent of editing and automatic publication", async () => {
+  const { htmlLimit, DEFAULT_HTML_MIB, MAX_TEXT_BYTES, INLINE_HTML_BYTES } = await import("../mods/artifact-preview/artifacts.js");
+  const { boardLimit, autoSafe, MAX_AUTO_BYTES } = await import("../mods/artifact-preview/board.js");
+  expect(DEFAULT_HTML_MIB).toBe(128);
+  expect([1, " 81 ", 128, 512].map(htmlLimit)).toEqual([1, 81, 128, 512]);
+  for (const value of [0, -1, 513, "125MB", "8.5", true, 2.5, NaN, Infinity, [128]]) expect(htmlLimit(value)).toBeNull();
+  expect(MAX_TEXT_BYTES).toBe(1024 ** 2);
+  expect(INLINE_HTML_BYTES).toBe(8 * 1024 ** 2);
+  expect(boardLimit("html", 128)).toBe(128 * 1024 ** 2);
+  expect(boardLimit("html", 512)).toBe(200 * 1024 ** 2);
+  expect(boardLimit("pdf", 128)).toBe(25 * 1024 ** 2);
+  expect(MAX_AUTO_BYTES).toBe(10 * 1024 ** 2);
+  expect(autoSafe("/reports/report.html", 84_468_871)).toBe(false);
+});
+
+test("interactive report chunks stay private, ordered and bounded without a real link", async () => {
+  const { appendReport } = await import("../mods/artifact-preview/report-transfer.js");
+  const { REPORT_HEADER } = await import("../mods/artifact-preview/render.js");
+  const home = mkdtempSync(join(tmpdir(), "preview report-"));
+  const dir = join(home, "data", "artifact-preview", "reports");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const part = join(dir, ".pending.1234567890");
+  writeFileSync(part, "", { mode: 0o600 });
+  const arg = ["studio", Buffer.from("/work/report.html").toString("base64"), part, "0", "4"];
+  const original = process.cwd();
+  try {
+    process.chdir(home);
+    const load = (args: string[], value = "demo") => appendReport(args, () => Buffer.from(value));
+    expect(() => load(arg, "bad")).toThrow();
+    expect(() => load(["--help", ...arg.slice(1)])).toThrow();
+    expect(() => load([...arg.slice(0, 2), join(home, "outside"), "0", "4"])).toThrow();
+    expect(() => load([...arg.slice(0, 3), "0", "4194305"])).toThrow();
+    expect(readFileSync(part).length).toBe(0);
+    load(arg);
+    expect(() => load(arg)).toThrow();
+    load([...arg.slice(0, 3), "4", "4"], "page");
+    expect(readFileSync(part, "utf8")).toBe(REPORT_HEADER + "demopage");
+    expect(REPORT_HEADER).toContain("Content-Security-Policy");
+  } finally { process.chdir(original); }
 });

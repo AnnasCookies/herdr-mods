@@ -16,7 +16,7 @@ import { prepareListing, parentPath, homeTarget, machineList } from "./browse.js
 import { btn, renderActionBar, renderComposer, renderFeedbackTab } from "./ui-queue.js";
 import { renderBrowse } from "./ui-browse.js";
 import { ICON, renderLinks, recentRows, renderRecent, renderBoard } from "./ui-list.js";
-import { renderBody } from "./ui-view.js";
+import { renderBody, limitButton, limitPanel } from "./ui-view.js";
 import { TEXT, PAD, HEADER_H, panel, iconButton, segments, header, notice } from "./kit.js";
 import { clean, nameOf, shortPath } from "./links.js";
 import { searchBoard, boardState } from "./board.js";
@@ -42,6 +42,10 @@ export const frame = {
 
   keyDown(e, cx) {
     if (this.annotations) return this.annotations.key(e,cx);
+    if (this.limitOpen) {
+      if (e.key === "escape") { this.limitOpen = false; cx.notify(); cx.stop_propagation(); }
+      return;
+    }
     if (this.composer || this.editing || e.modifiers?.control || e.modifiers?.platform || e.modifiers?.alt) return;
     if (this.view === "file") {
       const pdf = this.shown?.kind === "pdf";
@@ -219,7 +223,7 @@ export const frame = {
         onOpen: (entry, openCx) => { if (!entry.dir) this.keys?.focus(); this.openBrowsed(entry, openCx); },
       }));
     }
-    const actions = [];
+    const actions = [limitButton(this, t)];
     if (c) actions.push(iconButton(t, "pv-resume", `${ICON}/i-next.svg`, "Back to the open file", (cx) => { this.view = "file"; cx.notify(); }));
     actions.push(this.followButton(t));
     actions.push(iconButton(t, "pv-refresh", `${ICON}/i-refresh.svg`, "Read again", (cx) => {
@@ -236,6 +240,7 @@ export const frame = {
     if (boardHost()) tabs.push(["board", "Board"]);
     return [
       header(t, { name: NAME, title: "Preview", note: who, actions, popOut: null }),
+      limitPanel(this, t),
       h_flex().flex_none().px(PAD - 6).pb(4).overflow_hidden()
         .child(segments(t, "pv-tabs", tabs, this.tab, (id, cx) => this.showTab(id, cx))),
       this.tab === "links" ? null : this.renderFresh(t),
@@ -280,6 +285,7 @@ export const frame = {
     const sub = h_flex().flex_none().min_h(26).pl(PAD).pr(8).pb(2).gap(4).items_center()
       .child(div().id("pv-where").flex_1().min_w(0).truncate().text_size(TEXT.micro).text_color(t.dim).tooltip(path)
         .child(s?.size ? `${where} · ${fmtSize(s.size)}` : where))
+      .when(s?.kind === "html" && !this.editing && !this.composer && !this.transfer, (el) => el.child(limitButton(this, t)))
       .when(canEdit, (el) => el.child(btn(t, "pv-edit", this.editing ? "Done" : hasDraft ? "Edit*" : "Edit", (cx) => {
         if (this.editing) this.exitEditMode(cx);
         else this.enterEditMode(cx);
@@ -311,6 +317,7 @@ export const frame = {
     return [
       top,
       sub,
+      limitPanel(this, t),
       modes ? h_flex().flex_none().px(PAD - 6).pb(4).child(segments(t, "pv-mode", [["visual", "Visual"], ["text", "Text"], ["source", "Source"]], this.htmlMode, (id, cx) => this.setHtmlMode(id, cx))) : null,
       boardLink,
       this.renderFresh(t),

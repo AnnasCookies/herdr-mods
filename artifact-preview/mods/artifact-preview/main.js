@@ -12,7 +12,7 @@ import { exists, readFile, unlink, writeFile } from "fs/promises";
 import { Buffer } from "buffer";
 import { FIRST_TAB } from "./config.js";
 import {
-  MAX_IMAGE_BYTES, MAX_TEXT_BYTES, MAX_PDF_BYTES, MAX_HTML_BYTES, CACHE_KEEP, kindOf, languageOf, LISTED, LIST_SCRIPT, parseList, fmtSize, cacheName,
+  MAX_IMAGE_BYTES, MAX_TEXT_BYTES, MAX_PDF_BYTES, INLINE_HTML_BYTES, DEFAULT_HTML_MIB, htmlLimit, decodedLinkPath, CACHE_KEEP, kindOf, languageOf, LISTED, LIST_SCRIPT, parseList, fmtSize, cacheName,
 } from "./artifacts.js";
 import {
   fileKey, ensureSession, setSessionTarget, setSessionDraft, isDraftStale, rebaseDraft, addItem, saveComment, markSent, rangeAnchor, quoteAnchor, pinMatches, toBatch,
@@ -21,10 +21,10 @@ import { safeId, resolveTarget, canSend } from "./route.js";
 import { imageSize } from "./geometry.js";
 import { hunks } from "./diff.js";
 import {
-  WRITE_BATCH_SCRIPT, TRANSFER_BATCH_SCRIPT, FETCH_CHUNK_SCRIPT, LIST_DIR_SCRIPT, PDF_INFO_SCRIPT, RENDER_PDF_SCRIPT, RENDER_HTML_SCRIPT,
+  WRITE_BATCH_SCRIPT, TRANSFER_BATCH_SCRIPT, FETCH_CHUNK_SCRIPT, LIST_DIR_SCRIPT, PDF_INFO_SCRIPT, RENDER_PDF_SCRIPT, RENDER_HTML_SCRIPT, REMOTE_REPORT_SCRIPT,
 } from "./scripts.js";
 import {
-  CHUNK_BYTES, MAX_SHOT_HEIGHT, PDF_CACHE_KEEP, DEFAULT_HTML_WIDTH, chunkPlan, acceptChunk, zoomPx, clampPage, fileUrl, stageHtml, stageBoardHtml, externalRefs, clipNote, cachedClipNote, renderName, pdfRenderFields, pdfStillCurrent, publishStalePdf, publishPdf, beginStage, markStageWritten, stageToUnlink, parseStat, sameRevision, afterFetch, exitMessage,
+  CHUNK_BYTES, MAX_SHOT_HEIGHT, REPORT_HEADER, REPORT_HEIGHT, PDF_CACHE_KEEP, DEFAULT_HTML_WIDTH, chunkPlan, acceptChunk, zoomPx, clampPage, fileUrl, stageHtml, stageBoardHtml, externalRefs, clipNote, cachedClipNote, renderName, pdfRenderFields, pdfStillCurrent, publishStalePdf, publishPdf, beginStage, markStageWritten, stageToUnlink, parseStat, sameRevision, afterFetch, exitMessage,
 } from "./render.js";
 import { parseDir, browseOpenPlan } from "./browse.js";
 import { feeds } from "./feeds.js";
@@ -95,6 +95,10 @@ export default class Preview extends View {
     this.pdfPage = 1;
     this.pdfZoom = "fit";        // fit | large | max. Lives on this view, not in shared state.
     this.htmlWidth = DEFAULT_HTML_WIDTH;
+    this.limitOpen = false;
+    this.limitField = InputState.new({ placeholder: "MiB" });
+    this.limitField.on("change", (_e, next) => next.notify());
+    this.transfer = null;
     this.allowNet = false;       // per file, this view, never saved
     this.pdfBusy = false;
     this.pdfWant = null;
@@ -193,16 +197,37 @@ export default class Preview extends View {
     });
   }
 
+  htmlLimitMiB() {
+    return htmlLimit(shared(`${NAME}.html-limit-mib`)) ?? DEFAULT_HTML_MIB;
+  }
+
+  chooseLimit(value, cx) {
+    const mib = htmlLimit(value);
+    if (mib === null) return;
+    setShared(`${NAME}.html-limit-mib`, mib);
+    this.limitOpen = false;
+    if (this.view === "file" && this.shown?.kind === "html" && !this.editing && !this.composer &&
+        (this.shown.overLimit || this.shown.size > mib * 1024 ** 2)) {
+      this.open(this.current, cx, null, false, false);
+    }
+    cx.notify();
+  }
+
   /** Opens one file. `publish`: writes `artifact-preview.current` so other copies stay in sync. */
   open(target, cx, known = null, quiet = false, publish = true) {
     if (this.annotations) return;
     if (target.url && !isBoardUrl(target.url, boards())) return;
     if (this.editing) this.persistDraftOnLeave();
     const seq = ++this.seq;
+    this.limitOpen = false;
+    this.transfer = null;
+    this.reportConfirm = false;
+    this.reportError = null;
     const normalised = {
       path: target.url ? boardCachePath(target.url) : target.path,
       machine: target.url ? null : target.machine ?? null,
       from: target.from ?? null,
+      ...(target.literalPath ? { literalPath: true } : {}),
       ...(target.url ? { url: target.url } : {}),
       ...(target.title ? { title: clean(target.title) } : {}),
     };
@@ -249,7 +274,7 @@ export default class Preview extends View {
       }
       if (seq !== this.seq || next.dropped) return;
       if (next.resolvedPath && this.current && next.resolvedPath !== this.current.path) {
-        this.current = { ...this.current, path: next.resolvedPath };
+        this.current = { ...this.current, path: next.resolvedPath, literalPath: true };
         this.seenKey = fileKey(this.current.machine, this.current.path);
       }
       // Create readonly editor AFTER the seq guard so a slow earlier load can never replace a newer file's editor.
@@ -266,13 +291,17 @@ export default class Preview extends View {
       }
       this.shown = next;
       if (next.kind === "pdf" && next.pdfPath) this.queuePdf(cx);
-      if (next.kind === "html" && typeof next.text === "string" && this.htmlMode === "visual") this.queueHtml(cx, false);
+      if (next.kind === "html" && (next.large || typeof next.text === "string") && this.htmlMode === "visual") this.queueHtml(cx, false);
       cx.notify();
     });
   }
 
-  async statFile(path, on) {
+  async statFile(path, on, legacy = false) {
     const r = await runSh(STAT_SCRIPT, [enc(path)], on, 10000, "stat");
+    if (legacy && r.code === 4) {
+      const alternative = decodedLinkPath(path);
+      if (alternative) return this.statFile(alternative, on);
+    }
     if (r.code === 4) throw new Error(`${path} isn't there any more, or isn't a file`);
     if (r.code !== 0) throw new Error(exitMessage(r.code, { path, kind: "pdf" }) || `Can't read ${path}${on ? ` on ${on}` : ""}`);
     const parsed = parseStat(r.stdout);
@@ -310,10 +339,10 @@ export default class Preview extends View {
     return total;
   }
 
-  async load({ path, machine }, kind, known, seq = this.seq) {
+  async load({ path, machine, url, from, literalPath }, kind, known, seq = this.seq) {
     const on = machine ?? null;
     // A list row's size can be stale. Always bind the preview to a current revision.
-    const st = await this.statFile(path, on);
+    const st = await this.statFile(path, on, Boolean(from?.terminal && !literalPath && !url));
     if (seq !== this.seq) return { kind, dropped: true };
     const { size, mtime, inode, rev } = st;
     path = st.path;
@@ -352,7 +381,13 @@ export default class Preview extends View {
       return { kind, size, pdfPath, pages, page: 1, resolvedPath: path, mtime, inode, rev, loadingPage: true };
     }
     if (kind === "html") {
-      if (size > MAX_HTML_BYTES) return { kind, size, note: `Too big to preview (${fmtSize(size)}).`, resolvedPath: path };
+      const limit = this.htmlLimitMiB();
+      if (size > limit * 1024 ** 2) {
+        return { kind, size, overLimit: true, note: `This report is ${fmtSize(size)}. Your HTML preview limit is ${limit} MiB.`, resolvedPath: path };
+      }
+      if (size > INLINE_HTML_BYTES) {
+        return { kind, size, large: true, visualOnly: true, resolvedPath: path, mtime, inode, rev, loadingPage: true };
+      }
       const visualOnly = size > MAX_TEXT_BYTES;
       let text;
       if (visualOnly) {
@@ -526,15 +561,141 @@ export default class Preview extends View {
     });
   }
 
+  // A large report is a file and a picture, never a string in the UI.
+  // Keep the renderer's working set out of Herdr and validate the revision
+  // again before a completed picture can enter the cache.
+  async paintReport(cx, job, s, current, abs) {
+    const { machine, path } = current;
+    const active = () => job.seq === this.seq && this.htmlMode === "visual" &&
+      this.htmlWidth === job.width && this.allowNet === job.net;
+    const width = String(job.width), height = String(REPORT_HEIGHT), net = job.net ? "on" : "off";
+    const remote = machine && !s.localReport;
+    this.shown = { ...this.shown, phase: remote ? "Rendering on " + machine : "Rendering locally" };
+    cx.notify();
+    let staged = null;
+    try {
+      let png;
+      if (remote) {
+        const result = await runSh(REMOTE_REPORT_SCRIPT, [enc(path), String(s.size), width, height, net, enc(REPORT_HEADER)], machine, 105000);
+        if (!active()) return null;
+        if (result.code !== 0) {
+          if (result.code === 7) throw new Error("No compatible browser on " + machine + ". Choose Render here to make a local copy.");
+          if (result.code === 11) throw new Error("The report changed while opening. Reload.");
+          throw new Error("Could not render on " + machine + ". Try Render here.");
+        }
+        this.shown = { ...this.shown, phase: "Checking the snapshot" };
+        cx.notify();
+        png = Buffer.from(result.stdout.trim(), "base64");
+      } else {
+        const out = await secureCache("", true);
+        try {
+          // Renderers expect a new file, never the reserved name itself.
+          const shot = out + ".png";
+          let src = s.localReport ?? path;
+          if (current.url) {
+            const page = beginStage(`${appHome()}/${CACHE}/stage`, this.viewId, sha1(out).slice(0, 12), job.width, job.net);
+            const result = await this.transferJob(["board", path, page.path, current.url]);
+            if (result.code !== 0) throw new Error("Could not stage this board page.");
+            staged = page.path;
+            src = staged;
+          }
+          if (!active()) return null;
+          try {
+            const result = await runSh(RENDER_HTML_SCRIPT, [enc(fileUrl(src)), enc(shot), width, height, net, "snapshot"], null, 50000, "html");
+            if (result.code !== 0) throw new Error(result.code === 7 ? "Install a Chromium browser or open the original report." : "Could not render this report. Try opening it in your browser.");
+            png = await readFile(shot);
+          } finally {
+            if (await exists(shot)) await unlink(shot);
+          }
+        } finally { await unlink(out); }
+      }
+      if (!active()) return null;
+      const natural = imageSize(png, "png");
+      if (!natural || natural.width !== job.width || natural.height < 1 || natural.height > REPORT_HEIGHT) throw new Error("The report picture was incomplete. Retry.");
+      const st = await this.statFile(path, machine);
+      if (!active()) return null;
+      if (!sameRevision(s, st)) throw new Error("The report changed while opening. Reload.");
+      await cacheCopy("", abs, png);
+      return natural;
+    } finally {
+      if (staged && await exists(staged)) await unlink(staged);
+    }
+  }
+
+  transferJob(args) {
+    return exec("bun", ["--no-env-file", `${appHome()}/mods/${NAME}/report-transfer.js`, ...args],
+      { cwd: appHome(), timeout: 52000 });
+  }
+
+  // The interactive file only travels on request. Drop a partial transfer if
+  // cancelled or superseded, and never open a browser for a different document.
+  copyReport(cx, action) {
+    const c = this.current, s = this.shown;
+    if (this.transfer || !c?.machine || s?.kind !== "html" || !s.size || s.size > this.htmlLimitMiB() * 1024 ** 2) return;
+    const task = this.transfer = { done: 0, total: s.size, seq: this.seq };
+    this.reportConfirm = false;
+    this.reportError = null;
+    const active = () => this.transfer === task && task.seq === this.seq && this.view === "file";
+    cx.notify();
+    cx.spawn(async (next) => {
+      let tmp = null;
+      try {
+        const dir = await secureCache("reports");
+        const key = sha1(JSON.stringify([c.machine, c.path, s.size, s.inode, s.rev])).slice(0, 24);
+        const file = `${dir}/${key}.html`;
+        if (!sameRevision(s, await this.statFile(c.path, c.machine))) throw new Error("changed");
+        if (!active()) return;
+        if (!await exists(file)) {
+          tmp = await secureCache("reports", true);
+          for (const { offset, length } of chunkPlan(s.size)) {
+            if (!active()) return;
+            const result = await this.transferJob(["pull", c.machine, enc(c.path), tmp, String(offset), String(length)]);
+            if (!active()) return;
+            if (result.code !== 0) throw new Error("transfer");
+            task.done += length;
+            next.notify();
+          }
+          if (!sameRevision(s, await this.statFile(c.path, c.machine))) throw new Error("changed");
+          if (!active()) return;
+          const result = await runSh(PROMOTE_SCRIPT, [enc(tmp), enc(file)], null, 10000, "promote");
+          if (result.code !== 0) throw new Error("finalise");
+          tmp = null;
+          this.prune(dir, 2);
+        }
+        if (!active()) return;
+        if (action === "render") {
+          this.shown = { ...this.shown, localReport: file, htmlError: undefined, image: undefined, loadingPage: true };
+          this.queueHtml(next, true);
+        } else {
+          const platform = window()?.platform;
+          const opened = platform === "windows"
+            ? await runSh("", [enc(file)], null, 15000, "open-report")
+            : await exec(platform === "macos" ? "open" : "xdg-open", [file], { cwd: appHome(), timeout: 15000 });
+          if (opened.code !== 0) throw new Error("open");
+        }
+      } catch (error) {
+        if (active()) this.reportError = error.message === "changed" ? "The report changed. Reload before copying." :
+          "Could not copy or open this report. Check Bun, the Herdr connection and free disk space.";
+      } finally {
+        if (tmp) {
+          try { if (await exists(tmp)) await unlink(tmp); }
+          catch { console.log("Preview could not clear an incomplete report copy."); }
+        }
+        if (this.transfer === task) this.transfer = null;
+        next.notify();
+      }
+    });
+  }
+
   async paintHtml(cx, job) {
     const s = this.shown;
     const current = this.current;
-    if (!s || !current || job.seq !== this.seq || typeof s.text !== "string") return;
+    if (!s || !current || job.seq !== this.seq || (!s.large && typeof s.text !== "string")) return;
     if (this.editing || this.htmlMode !== "visual") return;
     const on = current.machine ?? null;
     const baseDir = on || current.url ? null : dirOf(current.path);
     const name = renderName(sha1, [
-      "html-restricted", on, current.path, s.mtime ?? 0, s.size ?? 0, s.inode ?? "", s.rev ?? "",
+      s.large ? "html-snapshot" : "html-restricted", on, current.path, s.mtime ?? 0, s.size ?? 0, s.inode ?? "", s.rev ?? "",
       job.width, job.net ? "on" : "off",
     ]);
     const rel = `${CACHE}/${name}`;
@@ -549,6 +710,9 @@ export default class Preview extends View {
       if (!job.force && await fileExists(abs)) {
         natural = imageSize(await readFile(abs), "png");
         clip = cachedClipNote(natural?.height, MAX_SHOT_HEIGHT);
+      } else if (s.large) {
+        natural = await this.paintReport(cx, job, s, current, abs);
+        if (!natural) return;
       } else {
         if (job.seq !== this.seq || this.htmlMode !== "visual" || this.htmlWidth !== job.width || this.allowNet !== job.net) return;
         await writeFile(staged.path, current.url ? stageBoardHtml(s.text, current.url) : stageHtml(s.text, baseDir));
@@ -571,11 +735,12 @@ export default class Preview extends View {
         clip = clipNote(full, h, MAX_SHOT_HEIGHT);
       }
       if (job.seq !== this.seq || this.htmlMode !== "visual" || this.htmlWidth !== job.width || this.allowNet !== job.net) return;
+      if (s.large) clip = `Snapshot · first ${natural.height.toLocaleString()} px. Open the report for the full page.`;
       this.shown = { ...this.shown, image: rel, natural, clip, htmlError: undefined, loadingPage: false };
       this.prune(`${appHome()}/${CACHE}`, CACHE_KEEP);
       cx.notify();
     } catch (e) {
-      if (job.seq !== this.seq) return;
+      if (job.seq !== this.seq || this.htmlWidth !== job.width || this.allowNet !== job.net) return;
       this.shown = { ...this.shown, htmlError: e instanceof Error ? e.message : String(e), loadingPage: false };
       cx.notify();
     } finally {
@@ -1124,6 +1289,8 @@ export default class Preview extends View {
   }
 
   close() {
+    this.transfer = null;
+    this.seq++;
     this.annotations?.dispose();
     if (this.editing) this.persistDraftOnLeave();
     this.closeComposerState();

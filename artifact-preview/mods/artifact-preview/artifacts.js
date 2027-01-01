@@ -5,8 +5,15 @@ export const MAX_IMAGE_BYTES = 25 * 1024 ** 2;
 export const MAX_TEXT_BYTES = 1024 ** 2;
 /** Remote PDFs above this are not copied. Local PDFs are rendered in place, with no byte cap. */
 export const MAX_PDF_BYTES = 25 * 1024 ** 2;
-/** HTML above this is not fetched for Visual. Between the text cap and this, Visual only. */
-export const MAX_HTML_BYTES = 8 * 1024 ** 2;
+// Only small pages enter the UI's JavaScript heap. A larger visual preview
+// uses a browser on the source machine and returns a bounded PNG.
+export const INLINE_HTML_BYTES = 8 * 1024 ** 2;
+export const DEFAULT_HTML_MIB = 128;
+export const MAX_HTML_MIB = 512;
+export function htmlLimit(value) {
+  if (typeof value === "string" && /^\d{1,3}$/.test(value.trim())) value = Number(value);
+  return Number.isInteger(value) && value > 0 && value <= MAX_HTML_MIB ? value : null;
+}
 /** Pictures copied into the app home to be drawn; the oldest past this many are dropped. */
 export const CACHE_KEEP = 40;
 
@@ -92,8 +99,8 @@ export function ago(mtimeS, nowMs = Date.now()) {
 }
 
 export function fmtSize(bytes) {
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KiB`;
   return `${bytes} B`;
 }
 
@@ -112,16 +119,49 @@ export function stale(entries, keep = CACHE_KEEP) {
   return [...entries].sort((a, b) => b.mtime - a.mtime).slice(keep).map((e) => e.name);
 }
 
+const escapedByte = /%[0-9a-f]{2}/i;
+const control = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** One decoding pass on a terminal link or a missing legacy link. A filename
+ * may contain spaces or percent signs, but decoding must not invent a path
+ * boundary, a parent component, a home shortcut or a drive prefix. */
+export function decodedLinkPath(path) {
+  if (typeof path !== "string" || !escapedByte.test(path) || control.test(path)) return null;
+  const parts = path.split(/([\\/])/);
+  for (let i = 0; i < parts.length; i += 2) {
+    if (!escapedByte.test(parts[i])) continue;
+    let name;
+    try { name = decodeURIComponent(parts[i]); }
+    catch { return null; } // An incomplete UTF-8 sequence is not a filename.
+    if (control.test(name) || /[\\/:]/.test(name) || /^(?:[. ]+|~)$/.test(name)) return null;
+    parts[i] = name;
+  }
+  const decoded = parts.join("");
+  return LISTED.has(kindOf(path)) && kindOf(decoded) === kindOf(path) ? decoded : null;
+}
+
 /**
  * What a terminal link click should open: the path on the terminal's machine, or null when it
  * isn't something this panel shows. Herdr gives `link.path` for verified local files; a remote
  * terminal's link has only `raw` (with any :line suffix), resolved against the terminal's folder.
  */
 export function linkTarget(link, source) {
-  const raw = link?.path ?? String(link?.raw ?? "").replace(/^file:\/\/[^/]*/, "").replace(/(:\d+)+$/, "");
+  const verified = link?.path != null;
+  let raw = verified ? link.path : link?.raw;
+  if (typeof raw !== "string" || !raw || control.test(raw)) return null;
+  const uri = !verified && /^file:\/\//i.test(raw);
+  if (!verified) {
+    if (uri) {
+      const match = /^file:\/\/([^/]*)(\/[^?#]*)/i.exec(raw);
+      if (!match || (match[1] && !/^localhost$/i.test(match[1]) && match[1] !== source?.machine)) return null;
+      raw = match[2];
+    }
+    raw = raw.replace(/(:\d+)+$/, "");
+    if (escapedByte.test(raw)) raw = decodedLinkPath(raw);
+  }
   if (!raw || !LISTED.has(kindOf(raw))) return null; // source files stay with the usual opener
   let path = drive(raw) || drive(source?.cwd) ? slashes(raw) : raw;
-  if (/^\/[a-z]:\//i.test(path) && link?.raw?.startsWith("file:")) path = path.slice(1);
+  if (uri && /^\/[a-z]:\//i.test(path)) path = path.slice(1);
   if (drive(path)) return { path, machine: source?.machine ?? null };
   if (path.startsWith("~/")) {
     if (source?.home) path = `${source.home.replace(/\/+$/, "")}/${path.slice(2)}`;

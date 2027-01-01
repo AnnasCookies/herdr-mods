@@ -11,7 +11,7 @@ import {
   LINK_RECORDS_SCRIPT, LINK_CHECK_SCRIPT, clean, isBoardUrl, nameOf, parseRecords, matchLinks, pushableLinks, arrivals, parseCheck,
 } from "./links.js";
 import {
-  MAX_PUSH_BYTES, MAX_AUTO_BYTES, parseInventory, projectSlug, pushUrl, autoSafe, markdownBeside, pushWarnings, parsePush, remember, knownHashes, byHash, boardState, boardTitle,
+  MAX_PUSH_BYTES, MAX_AUTO_BYTES, boardLimit, parseInventory, projectSlug, pushUrl, autoSafe, markdownBeside, pushWarnings, parsePush, remember, knownHashes, byHash, boardState, boardTitle,
   sensitive, PRIVATE_PART, REFUSED,
 } from "./board.js";
 import {
@@ -225,6 +225,9 @@ export const feeds = {
   showList(cx, tab = null) {
     if (this.editing) this.exitEditMode(cx);
     this.view = "list";
+    this.transfer = null;
+    this.reportConfirm = false;
+    this.limitOpen = false;
     if (tab) this.tab = tab;
     // The list marks what is new on its rows, so the notice has been answered.
     if (this.tab === "links") this.fresh = null;
@@ -281,9 +284,10 @@ export const feeds = {
     await secureCache("board");
     const part = `${path}.${sha1(`${Date.now()}:${Math.random()}`).slice(0, 8)}.part`;
     try {
-      const r = await exec("curl", ["-q", "-g", "-sS", "-f", "-m", "30", "--max-filesize", String(MAX_PUSH_BYTES), "-o", part, url], { cwd: appHome(), timeout: 35000 });
+      const limit = boardLimit(kindOf(path), this.htmlLimitMiB());
+      const r = await exec("curl", ["-q", "-g", "-sS", "-f", "-m", "90", "--max-filesize", String(limit), "-o", part, url], { cwd: appHome(), timeout: 95000 });
       if (r.code === 22) throw new Error("It isn't on the board any more");
-      if (r.code === 63) throw new Error("Too big to preview. Open it in the browser.");
+      if (r.code === 63) throw new Error(`Board download exceeds ${fmtSize(limit)}. Check the file limit or open it in your browser.`);
       if (r.code !== 0) throw new Error(`Can't fetch it from the board: ${clean(r.stderr, 160) || `curl exit ${r.code}`}`);
       const moved = await runSh(PROMOTE_SCRIPT, [enc(part), enc(path)], null, 10000, "promote");
       if (moved.code !== 0) throw new Error("Couldn't keep the board's copy");
@@ -349,8 +353,16 @@ export const feeds = {
         return;
       }
       const warnings = [...(why ? [why] : []), ...pushWarnings({ path: file.path, real, kind, relative, told: this.told() })];
+      const limit = boardLimit(kind, this.htmlLimitMiB());
+      if (file.size > limit) {
+        notify({ title: "Too large for the board", body: `This file is ${fmtSize(file.size)}. The limit is ${fmtSize(limit)}.`, level: "warning", timeout: 6000 });
+        return;
+      }
+      if (kind === "html" && file.size > MAX_PUSH_BYTES) {
+        warnings.push(`Share the full ${fmtSize(file.size)} report, including any embedded data? Anyone with board access can read it.`);
+      }
       if (!warnings.length) { this.doPush(cx, file, project, real, origin); return; }
-      this.pushAsk = { key, file, warnings, project, real, origin };
+      this.pushAsk = { key, file, warnings, project, real, origin, limit: Math.min(limit, file.size || MAX_PUSH_BYTES) };
       cx.notify();
     });
   },
@@ -434,7 +446,7 @@ export const feeds = {
     cx.notify();
   },
 
-  doPush(cx, file, project, real, origin) {
+  doPush(cx, file, project, real, origin, limit = MAX_PUSH_BYTES) {
     if (!origin || origin !== boardHost()) return;
     this.pushAsk = null;
     this.pushing = true;
@@ -442,7 +454,8 @@ export const feeds = {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
-        const sent = await this.sendToBoard(file, project, MAX_PUSH_BYTES, { real, origin });
+        const max = Math.min(limit, boardLimit(kindOf(file.path), this.htmlLimitMiB()));
+        const sent = await this.sendToBoard(file, project, max, { real, origin });
         if (sent) notify({ title: sent.already ? "Already on the board" : "On the board", body: sent.url, level: "success", timeout: 3500 });
         this.boardAt = 0;
       } catch (e) {
@@ -483,7 +496,7 @@ export const feeds = {
       setShared(`${NAME}.board.told`, ask.origin);
       setShared(`${NAME}.autopush`, { origin: ask.origin, spaces: { ...this.autoSpaces(), [ask.auto]: Date.now() } });
     } else if (ask.key === "hand" || ask.key === this.currentKey()) {
-      this.doPush(cx, ask.file, ask.project, ask.real, ask.origin);
+      this.doPush(cx, ask.file, ask.project, ask.real, ask.origin, ask.limit);
     }
   },
 

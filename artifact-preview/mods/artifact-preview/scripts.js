@@ -195,7 +195,7 @@ b64d() { printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D; }
 page=$(b64d "$1"); out=$(b64d "$2")
 case "$3" in ''|*[!0-9]*) exit 2 ;; esac
 case "$4" in ''|*[!0-9]*) exit 2 ;; esac
-w=$3; max=$4; net=\${5:-off}
+w=$3; max=$4; net=\${5:-off}; mode=\${6:-measure}
 bin=
 for b in chromium chromium-browser google-chrome-stable google-chrome microsoft-edge brave; do
   command -v "$b" >/dev/null 2>&1 && { bin=$b; break; }
@@ -219,19 +219,59 @@ go() {
     --force-device-scale-factor=1 --virtual-time-budget=5000 "--user-data-dir=$work/profile" "$@"
   [ "$net" = on ] || set -- --proxy-server=http://127.0.0.1:9 '--proxy-bypass-list=<-loopback>' \\
     '--host-resolver-rules=MAP * ~NOTFOUND' --force-webrtc-ip-handling-policy=disable_non_proxied_udp "$@"
-  lim 20 "$bin" "$@"
+  lim "$budget" "$bin" "$@"
 }
-go "--window-size=$w,800" --dump-dom "$page" > dom.html 2> err.txt; rc=$?
-[ "$rc" = 124 ] || [ "$rc" = 137 ] && exit 8
-h=$(sed -n 's/.*data-herdr-pv-h="\\([0-9][0-9]*\\)".*/\\1/p' dom.html | head -n 1)
-full=\${h:-0}; [ -n "$h" ] || h=2400
-[ "$h" -ge 200 ] || h=200
-[ "$h" -le "$max" ] || h=$max
+# A large document can exceed the DOM dump buffer even before its first
+# screen is painted. Capture a single viewport without serialising the DOM.
+if [ "$mode" = snapshot ]; then
+  budget=40
+  h=$max
+  full=0
+else
+  budget=20
+  go "--window-size=$w,800" --dump-dom "$page" > dom.html 2> err.txt; rc=$?
+  [ "$rc" = 124 ] || [ "$rc" = 137 ] && exit 8
+  h=$(sed -n 's/.*data-herdr-pv-h="\\([0-9][0-9]*\\)".*/\\1/p' dom.html | head -n 1)
+  full=\${h:-0}; [ -n "$h" ] || h=2400
+  [ "$h" -ge 200 ] || h=200
+  [ "$h" -le "$max" ] || h=$max
+fi
 go "--window-size=$w,$h" "--screenshot=$work/shot.png" "$page" > /dev/null 2> err.txt; rc=$?
 [ "$rc" = 124 ] || [ "$rc" = 137 ] && exit 8
 [ -s shot.png ] || { tail -n 3 err.txt >&2; exit 9; }
 mv shot.png "$out.$$" && mv "$out.$$" "$out" || exit 1
 printf '%s %s %s\\n' "$w" "$h" "$full"
+`;
+
+// Render on the linked Unix computer. One bounded screenshot crosses the
+// link, regardless of the size of the HTML. Never include browser diagnostics
+// or paths in the reply. A second, smaller viewport handles dense images.
+export const REMOTE_REPORT_SCRIPT = `
+set -eu
+umask 077
+decode() { printf %s "$1" | base64 -d 2>/dev/null || printf %s "$1" | base64 -D; }
+encode() { printf %s "$1" | base64 | tr -d '\\n'; }
+p=$(decode "$1"); size=$2; width=$3; height=$4; net=$5
+case "$size" in ''|*[!0-9]*) exit 2 ;; esac
+[ "$size" -gt 0 ] && [ "$size" -le 536870912 ] || exit 2
+[ -f "$p" ] && [ -r "$p" ] || exit 3
+stage=$(mktemp -d /tmp/herdr-report.XXXXXXXX) || exit 1
+trap 'rm -f "$stage/page.html" "$stage/shot.png"; rmdir "$stage"' EXIT
+decode "$6" > "$stage/page.html"
+prefix=$(wc -c < "$stage/page.html")
+head -c "$size" < "$p" >> "$stage/page.html"
+[ "$(wc -c < "$stage/page.html")" -eq "$((size + prefix))" ] || exit 11
+draw() (
+  set -- "$(encode "file://$stage/page.html")" "$(encode "$stage/shot.png")" "$width" "$height" "$net" snapshot
+  ${RENDER_HTML_SCRIPT}
+)
+draw >/dev/null 2>&1 || exit $?
+if [ "$(wc -c < "$stage/shot.png")" -gt 6000000 ]; then
+  height=1024
+  draw >/dev/null 2>&1 || exit $?
+fi
+[ "$(wc -c < "$stage/shot.png")" -le 6000000 ] || exit 12
+base64 < "$stage/shot.png" | tr -d '\\n'
 `;
 
 /** The project a pushed file belongs to: its repository (a worktree counts as its repository), else its folder. */

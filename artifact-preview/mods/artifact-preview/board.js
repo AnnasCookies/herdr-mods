@@ -1,12 +1,16 @@
 // The board, from Preview's side: reading its list, naming what is pushed, and remembering what has
 // been. No Herdr or GPUI imports, so tests run it.
-import { kindOf } from "./artifacts.js";
+import { kindOf, htmlLimit, DEFAULT_HTML_MIB } from "./artifacts.js";
 import { clean, isBoardUrl } from "./links.js";
 
 export const BOARD_ROWS = 300;
 /** A push by hand, and one nobody asked for. */
 export const MAX_PUSH_BYTES = 25 * 1024 ** 2;
 export const MAX_AUTO_BYTES = 10 * 1024 ** 2;
+// Compatible board servers can impose a lower cap of their own.
+export const MAX_BOARD_HTML_BYTES = 200 * 1024 ** 2;
+export const boardLimit = (kind, mib) => kind === "html"
+  ? Math.min(MAX_BOARD_HTML_BYTES, (htmlLimit(mib) ?? DEFAULT_HTML_MIB) * 1024 ** 2) : MAX_PUSH_BYTES;
 export const LEDGER_KEEP = 300;
 /** Never source, logs or data files: those are not things anyone meant to publish. */
 const AUTO_KINDS = new Set(["image", "svg", "markdown", "html", "pdf"]);

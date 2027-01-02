@@ -67,7 +67,9 @@ Make sure `bun.exe` and the provider CLIs you use are on the Windows PATH seen b
 
 **Refresh** asks supported Agy and Grok CLIs for quota and rereads the selected snapshots. For Claude Code and Codex, the public build reads the files supplied by your writers. Install Bun and sign in with the relevant CLI first. The commands may contact the provider or its local service. They run outside your project without a prompt. A missing CLI, unsupported response or failed request leaves the last good file untouched. The panel reports a short error without displaying CLI output.
 
-**Auto · 5 min** starts off. When enabled, Usage rechecks missing or ageing Agy and Grok readings every five minutes, even if another pane is active. Copies share a cooldown. Turning it off stops hidden checks. **Refresh** stays available, with a one-minute cooldown for provider calls. Hold Shift to retry immediately.
+**Auto · 5 min** starts off. When enabled, Usage rechecks missing or ageing Agy and Grok readings every five minutes, even if another pane is active. Copies share a cooldown. Turning it off stops hidden checks. **Refresh** always reads the files again. **Rechecked** means the files were read during the one-minute cooldown for provider calls. Hold Shift to retry those calls immediately.
+
+If the local reader fails, a current reading from your chosen machine can still supply the recommendation. Hover over the amber **!** beside its name to check which source is unavailable. Known limits still apply. Crew planning waits for the local reader to recover.
 
 The [Sheet example](../sheet-tabs-resources/examples/panels.json) starts the timer when the layout opens. Other layouts start Usage on first display. A standalone window needs to stay open. No system service is installed. The panel saves only the timestamp, window lengths, percentages and resets in `agy.json` and `grok.json` with owner-only access. No CLI output, account names or sign-in data go into those files.
 

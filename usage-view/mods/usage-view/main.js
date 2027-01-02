@@ -63,6 +63,7 @@ export default class Usage extends View {
     this.probing = new Set();  // provider ids being probed
     this.notices = new Map();  // provider id → { at, text }: why its last probe gave nothing
     this.said = null;          // a word about the last click, until the next poll
+    this.retryAt = 0;
     this.width = 368;
     this.drag = null;
     this.sourceOpen = false;
@@ -234,12 +235,15 @@ export default class Usage extends View {
    * refresh ageing figures. Each copy shares the same per-provider cooldown. */
   refreshDue(cx) {
     const own = this.state.get(LOCAL);
-    if (!own?.ready || own.error || !this.automatic || this.local.off || this.local.problem) return;
+    if (!own || !this.automatic || this.local.off || this.local.problem) return;
     if (this.policy.problem && this.policy.problem !== "no-source") return;
     const now = Date.now();
     const preferred = this.activeSource();
     const remote = preferred && this.slot(preferred);
     const check = remote?.ready && !remote.error ? remote : own;
+    // The public adapter has no selector files. The personal adapter must
+    // read the user's switches at least once before starting timed commands.
+    if (!check.ready || check.error || (AUTO_REMOTE && !own.ready)) return;
     const due = BACKGROUND_PROBES.filter((id) => {
       if ((id === "openai" && this.local.codexProbe === "off") || this.local.exhausted[id] > now) return false;
       const v = providerView(check.readings[id], { nowMs: now, local: this.local, policy: this.policy });
@@ -319,8 +323,17 @@ export default class Usage extends View {
     try {
       // A host exception can contain private paths or command output. Only the fixed reader's
       // own validation messages are suitable for the display.
-      const r = await this.readFiles(machine, st)
-        .catch(() => { throw new Error("the cache read timed out or couldn't start"); });
+      let r;
+      try {
+        r = await this.readFiles(machine, st);
+      } catch {
+        // A transient local launch failure (e.g. during resume) shouldn't
+        // hold the pane until the next scheduled refresh. Never retry a
+        // provider command here, or a file the reader explicitly refused.
+        if (machine !== null) throw new Error("the linked cache reader could not start");
+        r = await this.readFiles(null, st)
+          .catch(() => { throw new Error("the local cache reader timed out or couldn't start"); });
+      }
       if (r.code !== 0) throw new Error(`the cache read exited ${r.code}`);
       const { readings, policy, local } = readSources(r.stdout);
       st.readings = keepLast(st.readings, readings);
@@ -331,12 +344,16 @@ export default class Usage extends View {
         this.policy = policy;
         this.local = local;
       }
-      this.publish();
       if (machine === null) this.keep(st.readings);
     } catch (e) {
       st.error = line(e instanceof Error ? e.message : e);
       console.log(`${NAME}: ${machine ?? "this computer"}: ${st.error}`);
+      return;
     }
+    // The shared tab indicator is optional. A failed publication must not
+    // turn a valid quota into a failed read.
+    try { this.publish(); }
+    catch { console.log("Usage could not update the tab indicator."); }
   }
 
   /** The optional comparison mode retains the previous multi-machine view. */
@@ -366,13 +383,17 @@ export default class Usage extends View {
     if (!due.length) {
       if (automatic) return;
       if (this.estate) this.collectOthers(cx);
-      if (able.length) this.said = "Asked under a minute ago";
+      if (able.length && !this.probing.size) {
+        this.said = "Rechecked";
+        this.retryAt = Math.min(...able.map((id) => (last[id] ?? 0) + cooldown));
+      }
       cx.notify();
       return;
     }
     setShared(`${this.probeStore}.probed`, { ...last, ...Object.fromEntries(due.map((id) => [id, now])) });
     if (this.automatic) setShared(STORE + ".background", { name: this.preferred, at: now });
     this.said = null;
+    this.retryAt = 0;
     for (const id of due) { this.probing.add(id); this.notices.delete(id); }
     if (this.visible()) cx.notify();
     const route = this.routeId();
@@ -400,7 +421,10 @@ export default class Usage extends View {
     const open = new Set(this.linked().filter((m) => m.layout === "ready" && !silent(m)).map((m) => m.name));
     const preferred = this.preferred;
     const orderFor = (id) => {
-      if (preferred) return this.activeSource() && !silent({ name: preferred }) ? [preferred, null] : [null];
+      if (preferred && this.activeSource() && !silent({ name: preferred })) {
+        return this.slot(null).error ? [preferred] : [preferred, null];
+      }
+      if (preferred) return [null];
       if (automatic || !this.estate) return [null];
       return askOrder(entries, id, Date.now()).filter((m) => m === null || open.has(m));
     };
@@ -508,7 +532,8 @@ export default class Usage extends View {
     const actions = [button(t, "uv-crew-toggle", this.crew ? "Close plan" : "Plan crew", (cx) => toggleCrew(this, cx),
       { tip: "Preview local models using the selected quota source. Starts no agents.", strong: Boolean(this.crew) })];
     if (this.probing.size) actions.push(statusDot(t, "working"));
-    actions.push(iconButton(t, "uv-refresh", `mods/${NAME}/refresh.svg`, REFRESH_TIP,
+    const tip = REFRESH_TIP + " Always re-reads files. Shift-click to bypass the one-minute provider cooldown.";
+    actions.push(iconButton(t, "uv-refresh", `mods/${NAME}/refresh.svg`, tip,
       (cx, e) => this.poll(cx, true, Boolean(e?.modifiers?.shift))));
     return header(t, { name: NAME, title: this.width < 410 ? "Usage" : "Crewdesk · Usage", note: this.said, actions, popOut: { width: 640, height: 580 } });
   }
@@ -521,13 +546,26 @@ export default class Usage extends View {
       .flex().items_center().justify_center().child(tint ? svg(path).size(size).text_color(t.foreground) : image(path).size(size));
   }
 
+  // A broken fallback does not invalidate a successful read on the named
+  // computer. Select first so known local caps still veto remote headroom.
+  // Never substitute stored local readings or an unrelated comparison host.
+  capacity(views, now, demo = false) {
+    const own = this.slot(null);
+    if (own.error) {
+      const source = this.activeSource();
+      if (!source || !this.slot(source).ready || this.slot(source).error) return [];
+      views = views.filter((v) => v.sourceMachine === source);
+    } else if (!own.ready) return [];
+    return rankedCapacity(views, now, { local: this.local, policy: this.policy, demo });
+  }
+
   // Remember only an actual winner and the age of its evidence. Reading
   // the cache again must not make old advice look new. The crew never uses it.
   saveChoice() {
-    if (this.probing.size || this.slot(null).error || !this.slot(null).ready) return;
+    if (this.probing.size) return;
     const now = Date.now();
     const views = this.viewsOf(this.entries(), now);
-    const first = rankedCapacity(views, now, { local: this.local, policy: this.policy }).find((v) => !underPressure(v));
+    const first = this.capacity(views, now).find((v) => !underPressure(v));
     if (!first) return;
     const value = JSON.stringify({ provider: first.provider, at: Math.min(now, first.readAtMs), source: this.preferred, estate: this.estate });
     try {
@@ -563,7 +601,8 @@ export default class Usage extends View {
     } else if (last) {
       title = "Last pick · " + HARNESS[id];
       const age = formatDuration(nowMs - last.at);
-      detail = `${age} old · ${this.probing.size ? "Refreshing…" : "Refresh to update"}`;
+      const action = this.probing.size ? "Refreshing…" : this.retryAt > nowMs ? "Shift-click refresh" : "Refresh to update";
+      detail = `${age} old · ${action}`;
     } else {
       title = off ? (this.local.off ? "Selector turned off" : "Harnesses off")
         : paused || this.slot(null).error ? "Recommendation paused"
@@ -619,13 +658,15 @@ export default class Usage extends View {
       v_flex().gap(2).children([0, 1, 2].map(() => div().size(3).rounded_full().bg(t.muted)))));
   }
 
-  sourceControls(t) {
+  sourceControls(t, linkedOnly) {
     const name = this.preferred;
     const connected = this.linked();
     const fallback = name && (!this.activeSource() || this.slot(name).error);
     const shorten = (s) => s.length <= 21 ? s : s.slice(0, 18) + "…";
     const label = name ? shorten(name) : this.estate ? "All connected" : "This computer";
-    const hint = fallback ? (this.activeSource() ? "Quota read failed on " + name : "No active link to " + name) + ". Using local files. Refresh to retry." : null;
+    const hint = linkedOnly
+      ? `Using ${name} only. Local fallback unavailable. ${this.slot(null).error}. Refresh retries both.`
+      : fallback ? (this.activeSource() ? "Quota read failed on " + name : "No active link to " + name) + ". Using local files. Refresh to retry." : null;
     return v_flex().mx(PAD).flex_none().gap(7)
       .child(h_flex().items_center().gap(7).flex_wrap()
         .when(this.width >= 420, (el) => el.child(div().text_size(TEXT.small).text_color(t.muted).child("Check on")))
@@ -811,7 +852,7 @@ export default class Usage extends View {
       .children(v.windows.map((w, i) => this.window(t, v, w, i, nowMs)));
   }
 
-  problems(t) {
+  problems(t, linkedOnly) {
     const own = this.state.get(LOCAL);
     const known = new Set(machines().map((m) => m.name).filter(Boolean));
     const silent = [...this.state].filter(([k, st]) => k !== LOCAL && known.has(k) && st.error).map(([k]) => k);
@@ -821,7 +862,7 @@ export default class Usage extends View {
     }
     const issue = (id, title, detail) => out.push(div().id(id).mx(PAD).text_size(TEXT.small).text_color(t.working)
       .tooltip(detail).child("!  " + title));
-    if (own?.error) issue("uv-own", "Local read failed", own.error + ". Retrying automatically.");
+    if (own?.error && !linkedOnly) issue("uv-own", "Local read failed", own.error + ". Refresh retries the file read.");
     if (this.local.problem) issue("uv-local", "Check settings", "Could not read the selector settings. Check local.json in the state folder.");
     if (this.estate && silent.length) issue("uv-far", "Missing readings", line(`No answer from ${silent.join(", ")}. Showing previous readings.`));
     return out;
@@ -856,7 +897,8 @@ export default class Usage extends View {
       : own?.readings;
     const readings = views.filter((v) => v.windows.length);
     const demo = readings.length > 0 && readings.every(isDemo);
-    const capacity = rankedCapacity(own?.error ? [] : views, nowMs, { local: this.local, policy: this.policy, demo });
+    const capacity = this.capacity(views, nowMs, demo);
+    const linkedOnly = Boolean(own?.error && capacity.length);
     const pick = { first: this.probing.size ? null : capacity.find((v) => !underPressure(v)), pressured: capacity.filter(underPressure) };
     const mode = this.orderMode;
     const manual = mode === "manual";
@@ -885,8 +927,8 @@ export default class Usage extends View {
           refreshFailed: PROVIDERS.filter((id) => this.vain(crewReadings[id])),
         } : null, nowMs, wide)))
         .child(this.answer(t, views, pick, nowMs, wide))
-        .children(this.problems(t))
-        .child(this.sourceControls(t))
+        .children(this.problems(t, linkedOnly))
+        .child(this.sourceControls(t, linkedOnly))
         .child(this.orderControls(t, mode, ids, wide))
         .when(!wide, (e) => e.children(blocks))
         .when(wide, (e) => e

@@ -1,6 +1,6 @@
 // Pure line-based diff for artifact-preview Source Edit mode.
 // Trims common prefix and suffix, computes an exact line LCS (Myers shortest edit script),
-// and caps input at MAX_DIFF_LINES so large files fail fast cleanly.
+// and bounds the work of finding separate changes in the remaining lines.
 
 export const MAX_DIFF_LINES = 5000;
 
@@ -89,8 +89,7 @@ function myersOps(a, b) {
 
 /**
  * Computes exact before/after line hunks turning `a` into `b`.
- * Returns `{ ok: true, hunks: [{ line, endLine, before, after }] }` or
- * `{ ok: false, hunks: [], error: "Too big to diff; send as comment" }` past 5,000 lines.
+ * Large pastes use one exact replacement of the changed span.
  */
 export function hunks(a, b) {
   const srcA = String(a ?? "");
@@ -99,9 +98,6 @@ export function hunks(a, b) {
 
   const aLines = splitLines(srcA);
   const bLines = splitLines(srcB);
-  if (aLines.length > MAX_DIFF_LINES || bLines.length > MAX_DIFF_LINES) {
-    return { ok: false, hunks: [], error: "Too big to diff; send as comment" };
-  }
 
   let prefix = 0;
   const minLen = Math.min(aLines.length, bLines.length);
@@ -120,7 +116,11 @@ export function hunks(a, b) {
 
   if (midA.length === 0 && midB.length === 0) return { ok: true, hunks: [] };
 
-  const ops = myersOps(midA, midB);
+  // Pure inserts and deletes are already a single hunk. Avoid allocating a
+  // Myers trace for them or walking an unbounded changed section.
+  const simple = !midA.length || !midB.length || Math.max(midA.length, midB.length) > MAX_DIFF_LINES
+    || Math.abs(midA.length - midB.length) > MAX_MYERS_D;
+  const ops = simple ? null : myersOps(midA, midB);
   const rawRanges = [];
   if (!ops) {
     rawRanges.push({

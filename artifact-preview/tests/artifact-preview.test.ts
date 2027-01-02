@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -249,3 +249,44 @@ test("binary staging preserves complete files and refuses bad lengths or unreser
     expect(readFileSync(from).equals(raw)).toBe(true);
   } finally { process.chdir(before); }
 });
+
+test("a 120605-byte Markdown batch survives the platform writer once, including Unicode and blank lines", async () => {
+  const { toBatch, MAX_BATCH_BYTES, MAX_ENCODED_BATCH_BYTES, utf8Bytes } = await import("../mods/artifact-preview/review.js");
+  const { WRITE_BATCH_SCRIPT } = await import("../mods/artifact-preview/scripts.js");
+  const { encodeText } = await import("../mods/artifact-preview/wire.js");
+  const { hunks } = await import("../mods/artifact-preview/diff.js");
+  const home = mkdtempSync(join(tmpdir(), "preview-feedback-"));
+  const stamp = "2026-12-01T10:10:00Z";
+  const item = { id: "e1", type: "edit", before: "", beforeLines: [], after: "" };
+  const review = { file: { path: join(home, "report.md"), kind: "markdown" }, items: [item] };
+  const body = () => JSON.stringify(toBatch(review, 1, stamp));
+  item.after = "# Status\r\n" + "– 📌\n\n".repeat(6500);
+  item.after += "x".repeat(120605 - utf8Bytes(body()));
+  const exact = body();
+  expect(Buffer.byteLength(exact)).toBe(120605);
+  const result = hunks("", item.after);
+  expect(result.hunks).toHaveLength(1);
+  expect(result.hunks[0].after === item.after).toBe(true);
+  const older = { ...item, afterLines: item.after.split("\n") };
+  expect(JSON.stringify(toBatch({ ...review, items: [older] }, 1, stamp)) === exact).toBe(true);
+  expect(older.afterLines.length).toBeGreaterThan(5000);
+  const encoded = encodeText(exact);
+  const env = { ...process.env, XDG_STATE_HOME: home };
+  const id = encodeText("sample");
+  const send = (input: string) => {
+    if (process.platform === "win32") {
+      const stage = join(home, ".pending.1234567890");
+      writeFileSync(stage, input);
+      return spawnSync(process.execPath, ["--no-env-file", join(mod, "windows.js"), "transfer",
+        stage, "", WRITE_BATCH_SCRIPT, id, "1"], { env, cwd: home, encoding: "utf8", timeout: 12000 });
+    }
+    return spawnSync("sh", ["-c", WRITE_BATCH_SCRIPT, "sh", id, "1"], { input, env, cwd: home, encoding: "utf8", timeout: 12000 });
+  };
+  const sent = send(encoded);
+  expect(sent.status).toBe(0);
+  const dir = join(home, "herdr-review", "sample");
+  expect(readFileSync(join(dir, "batch-1.json"), "utf8") === exact).toBe(true);
+  expect(MAX_ENCODED_BATCH_BYTES).toBe(4 * Math.ceil(MAX_BATCH_BYTES / 3));
+  expect(send(encodeText("x".repeat(MAX_BATCH_BYTES + 1))).status).not.toBe(0);
+  expect(readdirSync(dir)).toEqual(["batch-1.json"]);
+}, 20000);

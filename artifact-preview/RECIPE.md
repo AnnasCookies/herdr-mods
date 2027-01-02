@@ -122,7 +122,7 @@ The board client uses `curl` to read `GET /api/list` and fetch files under `/fil
 ## Watch out
 
 - Use trusted input. The HTML renderer executes page scripts. It blocks web assets by default, but local pages can use nearby files. Remote HTML copies omit neighbouring files. For HTML up to 8 MiB the screenshot stops at 8,000 px. See [large HTML reports](#large-html-reports) for bigger pages.
-- Source editing is limited to 1 MiB. Images and remote PDFs have a 25 MiB limit. Browse shows up to 500 matching rows. A feedback batch is limited to 64 KiB.
+- Source editing is limited to 1 MiB. Images and remote PDFs have a 25 MiB limit. Browse shows up to 500 matching rows. Each feedback batch can contain up to 4 MiB of UTF-8 JSON, including the original and replacement text. Large Markdown pastes use one edit for the changed span. If the batch is too large, the editor stays open so you can split the change. If delivery fails, the queue keeps your edits.
 - The board client sends no login. Anyone who can reach an open board may read uploaded files. Manual uploads send one file from its machine. For HTML the limit is the smaller of your preview setting and 200 MiB, subject to server limits. Above 25 MiB, sharing HTML always asks you to confirm. Other files retain the 25 MiB limit. **Auto-push** is off by default and applies per space to newly linked images, PDFs, HTML and Markdown up to 10 MiB. Its checks cannot detect confidential prose. Leave it off for sensitive work.
 - On Windows, stick to local drive paths. The local helper rejects network shares and skips linked folders. A linked machine still needs a Unix shell for remote browsing and agent uploads. Local Windows board uploads remain disabled.
 

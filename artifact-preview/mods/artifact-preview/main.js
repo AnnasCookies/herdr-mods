@@ -1097,6 +1097,10 @@ export default class Preview extends View {
         });
         store = added.store;
       }
+      // Check the whole proposed queue before committing it. A paste that
+      // cannot be sent stays editable instead of stranding the user in the queue.
+      const pending = store.sessions[key];
+      toBatch(pending, (pending.sent.at(-1)?.batch ?? 0) + 1);
       store = setSessionDraft(store, key, null);
     } catch (e) {
       notify({ title: "Couldn't queue edits", body: e instanceof Error ? e.message : String(e), level: "error" });

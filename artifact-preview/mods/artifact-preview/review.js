@@ -6,7 +6,10 @@ export const MAX_SESSIONS = 30;
 export const MAX_ITEMS_PER_SESSION = 200;
 export const MAX_COMMENT_CHARS = 4000;
 export const MAX_QUOTE_CHARS = 2000;
-export const MAX_BATCH_BYTES = 64 * 1024;
+// hc exec accepts 8 MiB on stdin. Allow room for Base64 expansion while
+// keeping one review file and one notification, even for large replacements.
+export const MAX_BATCH_BYTES = 4 * 1024 ** 2;
+export const MAX_ENCODED_BATCH_BYTES = 4 * Math.ceil(MAX_BATCH_BYTES / 3);
 export const MAX_SENT_HISTORY = 20;
 export const DEFAULT_DIGEST_BYTES = 3072;
 export const DIGEST_QUOTE_CHARS = 160;
@@ -193,6 +196,20 @@ function nextItemId(session, nowMs) {
   return `${base}${n}`;
 }
 
+// Keep the exact Markdown only once. Empty text needs the optional line
+// array to distinguish no lines from a single blank line. Apply this to
+// older queued edits as well as new ones, without modifying saved items.
+function editContent(item) {
+  const content = { before: String(item.before ?? ""), after: String(item.after ?? "") };
+  for (const key of ["before", "after"]) {
+    const lines = item[key + "Lines"];
+    if (Array.isArray(lines) && (!content[key] || lines.join("\n") !== content[key])) {
+      content[key + "Lines"] = lines.map(String);
+    }
+  }
+  return content;
+}
+
 /** Adds a comment or edit item to an existing session. Enforces item, comment and quote caps. */
 export function addItem(store, key, item, now = new Date().toISOString(), nowMs = Date.parse(now) || Date.now()) {
   const next = normaliseStore(store);
@@ -208,14 +225,7 @@ export function addItem(store, key, item, now = new Date().toISOString(), nowMs 
     type,
     anchor: trimAnchor(item.anchor),
     text: type === "edit" ? "" : String(item.text ?? "").slice(0, MAX_COMMENT_CHARS),
-    ...(type === "edit"
-      ? {
-          before: String(item.before ?? ""),
-          after: String(item.after ?? ""),
-          ...(Array.isArray(item.beforeLines) ? { beforeLines: item.beforeLines.map(String) } : {}),
-          ...(Array.isArray(item.afterLines) ? { afterLines: item.afterLines.map(String) } : {}),
-        }
-      : {}),
+    ...(type === "edit" ? editContent(item) : {}),
     createdAt: now,
     updatedAt: now,
   };
@@ -493,22 +503,14 @@ export function pinMatches(anchor, view) {
   return anchor.kind === "pin" && anchor.surface !== "html";
 }
 
-/** Serialises a session's queued items into the `human-review` batch JSON contract. Enforces 64 KiB cap. */
+/** Serialises a session's queued items into the `human-review` batch JSON contract, bounded by UTF-8 byte length. */
 export function toBatch(session, batchNumber, now = new Date().toISOString()) {
   if (!session?.file?.path) throw new Error("Session has no file path");
   const comments = [];
   const edits = [];
   for (const item of session.items ?? []) {
     if (item.type === "edit") {
-      const editEntry = {
-        id: item.id,
-        line: item.anchor?.line ?? 1,
-        before: item.before ?? "",
-        after: item.after ?? "",
-      };
-      if (Array.isArray(item.beforeLines)) editEntry.beforeLines = item.beforeLines;
-      if (Array.isArray(item.afterLines)) editEntry.afterLines = item.afterLines;
-      edits.push(editEntry);
+      edits.push({ id: item.id, line: item.anchor?.line ?? 1, ...editContent(item) });
     } else {
       const a = item.anchor ?? { kind: "file" };
       const outAnchor = { ...a };
@@ -542,7 +544,7 @@ export function toBatch(session, batchNumber, now = new Date().toISOString()) {
   };
   const bytes = utf8Bytes(JSON.stringify(batch));
   if (bytes > MAX_BATCH_BYTES) {
-    throw new RangeError(`Batch exceeds ${MAX_BATCH_BYTES} byte limit (${bytes} bytes)`);
+    throw new RangeError(`Feedback is ${(bytes / 1024 ** 2).toFixed(2)} MiB. Send up to ${MAX_BATCH_BYTES / 1024 ** 2} MiB at a time. Your changes are still here.`);
   }
   return batch;
 }

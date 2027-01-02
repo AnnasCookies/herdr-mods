@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { LINK_FOLDER } from "./config.js";
+import { MAX_BATCH_BYTES, MAX_ENCODED_BATCH_BYTES } from "./review.js";
 
 const MiB = 1024 * 1024;
 const decode = (s) => Buffer.from(s, "base64").toString("utf8");
@@ -271,7 +272,7 @@ export function saveWindowsFeedback(folder, files) {
 
 function transfer([stage, machine, script, encodedId, counter]) {
   const temp = local(stage);
-  if (!/^\.pending\.[a-z0-9]{10}$/i.test(basename(temp)) || !lstatSync(temp).isFile() || statSync(temp).size > 90000) fail(3);
+  if (!/^\.pending\.[a-z0-9]{10}$/i.test(basename(temp)) || !lstatSync(temp).isFile() || statSync(temp).size > MAX_ENCODED_BATCH_BYTES) fail(3);
   const payload = readFileSync(temp);
   if (machine) {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,62}$/.test(machine)) fail(2);
@@ -281,7 +282,9 @@ function transfer([stage, machine, script, encodedId, counter]) {
     return r.stdout;
   }
   const dir = recipientFolder(decode(encodedId), false);
-  const batch = JSON.parse(decode(payload.toString()));
+  const raw = decode(payload.toString());
+  if (Buffer.byteLength(raw) > MAX_BATCH_BYTES) fail(2);
+  const batch = JSON.parse(raw);
   let n = Number(counter);
   if (!Number.isSafeInteger(n) || n < 1) fail(2);
   for (const name of readdirSync(dir)) {
@@ -291,7 +294,7 @@ function transfer([stage, machine, script, encodedId, counter]) {
   if (!Number.isSafeInteger(n)) fail(2);
   const destination = join(dir, "batch-" + n + ".json");
   const contents = JSON.stringify({ ...batch, batch: n });
-  if (Buffer.byteLength(contents) > 65536) fail(2);
+  if (Buffer.byteLength(contents) > MAX_BATCH_BYTES) fail(2);
   writeFileSync(destination, contents, { flag: "wx" });
   return normal(destination);
 }

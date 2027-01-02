@@ -1,3 +1,5 @@
+import { MAX_BATCH_BYTES, MAX_ENCODED_BATCH_BYTES } from "./review.js";
+
 // Shell scripts run on local or remote machines via `exec("sh", ["-c", SCRIPT, "sh", ...])`.
 // Kept in a pure module so unit tests execute the exact script under `sh`.
 
@@ -72,11 +74,11 @@ if base64 -d </dev/null >/dev/null 2>&1; then
 else
   base64 -D > "$raw"
 fi
-[ -s "$raw" ] && [ "$(wc -c < "$raw")" -le 65536 ] || exit 1
+[ -s "$raw" ] && [ "$(wc -c < "$raw")" -le ${MAX_BATCH_BYTES} ] || exit 1
 while :; do
   dest="$root/batch-$n.json"
   sed '1s/"batch":[[:space:]]*[0-9][0-9]*/"batch":'"$n"'/' < "$raw" > "$tmp"
-  [ "$(wc -c < "$tmp")" -le 65536 ] || exit 1
+  [ "$(wc -c < "$tmp")" -le ${MAX_BATCH_BYTES} ] || exit 1
   chmod 600 "$tmp"
   [ ! -L "$dest" ] && [ ! -d "$dest" ] || exit 1
   if ln "$tmp" "$dest" 2>/dev/null; then
@@ -96,6 +98,7 @@ printf '%s\\n' "$dest"
 export const TRANSFER_BATCH_SCRIPT = `
 set -eu
 [ ! -L "$1" ] && [ -f "$1" ] || exit 1
+[ "$(wc -c < "$1")" -le ${MAX_ENCODED_BATCH_BYTES} ] || exit 1
 exec < "$1"
 if [ -n "$2" ]; then
   exec hc exec --stdin --on "$2" --timeout 20 sh -c "$3" sh "$4" "$5"

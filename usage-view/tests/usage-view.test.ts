@@ -40,6 +40,8 @@ test("the public controller needs separate consent for automatic checks and remo
   const settle = async () => { while (tasks.length) await tasks.shift(); return calls.splice(0); };
   const noop = () => null;
   let visible = true;
+  let localFailed = false;
+  let remoteQuota = "{}";
   mock.module("gpui-kit", () => ({ View: class {}, div: noop, svg: noop, image: noop }));
   mock.module("gpui-base", () => ({ v_flex: noop, h_flex: noop }));
   mock.module("herdr", () => ({
@@ -49,7 +51,8 @@ test("the public controller needs separate consent for automatic checks and remo
     async exec(_command: string, [, script]: string[], options: { on: string | null }) {
       const command = script === COLLECT_SCRIPT ? "read" : script === PROBES.google.script ? "Agy" : script === PROBES.xai.script ? "Grok" : "unexpected";
       calls.push(command + (options.on ? " remote" : ""));
-      return { code: 0, stdout: "{}" };
+      if (!options.on && command === "read" && localFailed) return { code: 3, stdout: "" };
+      return { code: 0, stdout: options.on ? remoteQuota : "{}" };
     },
   }));
   try {
@@ -82,6 +85,22 @@ test("the public controller needs separate consent for automatic checks and remo
     panel.remember({ checkMachine: null });
     panel.probe(["google"], cx);
     expect(await settle()).toEqual(["Agy", "read"]);
+
+    // A bad local fallback must not block the selected computer. The
+    // public build has no selector switches to read from the local file.
+    panel.remember({ checkMachine: "other" });
+    const now = Date.now();
+    remoteQuota = JSON.stringify({ google: { at: now, windows: [
+      { lengthMinutes: 10080, usedPct: 5, resetsAt: new Date(now + 24 * 3600000).toISOString() },
+    ] } });
+    localFailed = true;
+    panel.poll(cx);
+    expect(await settle()).toEqual(["read remote", "read"]);
+    const capacity = () => panel.capacity(panel.viewsOf(panel.entries(), now), now);
+    expect(capacity().map((v: any) => v.provider)).toEqual(["google"]);
+    expect(JSON.parse(storage.get("usage-view:snapshots:last-pick")!).at).toBe(now);
+    panel.remember({ checkMachine: null });
+    expect(capacity()).toEqual([]);
   } finally {
     if (before) Object.defineProperty(globalThis, "localStorage", before);
     else Reflect.deleteProperty(globalThis, "localStorage");
